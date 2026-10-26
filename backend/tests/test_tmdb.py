@@ -1,14 +1,19 @@
 import asyncio
 import os
 import unittest
+from datetime import timedelta
 from unittest.mock import AsyncMock, patch
 
 import httpx
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.compiler import compiles
 
 os.environ.setdefault("SECRET_KEY", "test-secret")
 os.environ.setdefault("DATABASE_URL", "postgresql+asyncpg://test:test@localhost/test")
 
 from core import tmdb
+from core.timeutil import utcnow
 
 
 _REAL_ASYNC_CLIENT = httpx.AsyncClient
@@ -296,6 +301,97 @@ class StaleWhileRevalidateTests(unittest.IsolatedAsyncioTestCase):
 
             self.assertIsNotNone(cache.get("a"))
             self.assertIsNone(cache.get("b"))
+
+
+@compiles(JSONB, "sqlite")
+def _jsonb_as_json_on_sqlite(type_, compiler, **kw):
+    return "JSON"
+
+
+class PersistedCacheTests(unittest.IsolatedAsyncioTestCase):
+    URL = f"{tmdb.TMDB_BASE}/movie/1"
+    KEY = (URL, ())
+
+    async def asyncSetUp(self):
+        tmdb._cache._store.clear()
+        engine = create_async_engine("sqlite+aiosqlite://")
+        self.addAsyncCleanup(engine.dispose)
+        async with engine.begin() as conn:
+            await conn.run_sync(tmdb.TmdbCache.__table__.create)
+        self.session = async_sessionmaker(engine, expire_on_commit=False)
+        self.fetch = AsyncMock(return_value={"v": 2})
+        for patcher in (
+            patch.object(tmdb, "AsyncSessionLocal", self.session),
+            patch.object(tmdb, "_fetch", self.fetch),
+            patch.object(tmdb.settings, "tmdb_cache_persist", True),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    async def asyncTearDown(self):
+        await self._drain()
+        tmdb._cache._store.clear()
+
+    async def _drain(self):
+        await asyncio.gather(*tmdb._inflight.values())
+        await asyncio.gather(*tmdb._db_writes)
+
+    async def _seed(self, age):
+        async with self.session() as db:
+            db.add(tmdb.TmdbCache(key=tmdb._db_key(self.KEY), value={"v": 1},
+                                  fetched_at=utcnow() - timedelta(seconds=age)))
+            await db.commit()
+
+    async def test_restart_shares_one_lookup_and_keeps_languages_separate(self):
+        await tmdb._get(self.URL)
+        await self._drain()
+        tmdb._cache._store.clear()
+        with patch.object(tmdb, "_db_load", wraps=tmdb._db_load) as load:
+            results = await asyncio.gather(*(tmdb._get(self.URL) for _ in range(10)))
+            self.assertEqual(results, [{"v": 2}] * 10)
+            await tmdb._get(self.URL)
+            load.assert_called_once()
+        self.fetch.assert_awaited_once()
+        await tmdb._get(self.URL, params={"language": "fr"})
+        self.assertEqual(self.fetch.await_count, 2)
+
+    async def test_stale_row_refreshes_in_background_and_replaces_stored_copy(self):
+        await self._seed(tmdb.DEFAULT_CACHE_TTL + 60)
+        self.assertEqual(await tmdb._get(self.URL), {"v": 1})
+        await self._drain()
+        tmdb._cache._store.clear()
+        self.assertEqual(await tmdb._get(self.URL), {"v": 2})
+        self.fetch.assert_awaited_once()
+
+    async def test_expired_row_is_not_served_and_is_pruned(self):
+        await self._seed(tmdb.DEFAULT_CACHE_TTL + tmdb._MAX_STALE + 1)
+        with patch.object(tmdb, "_db_save", AsyncMock()):
+            self.assertEqual(await tmdb._get(self.URL), {"v": 2})
+            await self._drain()
+        async with self.session() as db:
+            await tmdb.prune_cache(db)
+            self.assertIsNone(await db.get(tmdb.TmdbCache, tmdb._db_key(self.KEY)))
+
+    async def test_database_errors_do_not_fail_the_request(self):
+        with patch.object(tmdb, "AsyncSessionLocal", side_effect=RuntimeError("down")):
+            self.assertEqual(await tmdb._get(self.URL), {"v": 2})
+            await self._drain()
+
+    async def test_slow_read_times_out_and_request_does_not_wait_for_write(self):
+        with patch.object(tmdb, "_db_slots", asyncio.Semaphore(0)), patch.object(tmdb, "_DB_TIMEOUT", 0.01):
+            self.assertEqual(await asyncio.wait_for(tmdb._get(self.URL), 1), {"v": 2})
+            self.assertTrue(tmdb._db_writes)
+            tmdb._db_slots.release()
+            await self._drain()
+
+    async def test_search_bypass_and_disabled_persistence_skip_the_database(self):
+        with patch.object(tmdb, "AsyncSessionLocal") as session:
+            await tmdb._get(f"{tmdb.TMDB_BASE}/search/movie", params={"query": "x"})
+            await tmdb._get(self.URL, cache_ttl=None)
+            with patch.object(tmdb.settings, "tmdb_cache_persist", False):
+                await tmdb._get(self.URL)
+                await self._drain()
+            session.assert_not_called()
 
 
 class DiscoverGenreIdsTests(unittest.IsolatedAsyncioTestCase):
