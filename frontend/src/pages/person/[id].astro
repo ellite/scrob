@@ -17,8 +17,8 @@ const collection: "in" | "out" | "" = collectionParam === "in" || collectionPara
 const genre = Astro.url.searchParams.getAll("genre");
 const year = Astro.url.searchParams.getAll("year").map(Number).filter((y) => !Number.isNaN(y));
 const minRating = Astro.url.searchParams.get("min_rating") ?? "";
-const creditJob = Astro.url.searchParams.get("credit_job") ?? "";
-const person = await api.media.getPerson(Number(id), 1, token, { collection, genre, year, minRating, grouped: true, creditJob });
+const creditActivity = Astro.url.searchParams.get("credit_activity") ?? "";
+const person = await api.media.getPerson(Number(id), 1, token, { collection, genre, year, minRating, grouped: true, creditActivity });
 
 const creditGroups = person.credit_groups || [];
 const availableJobs = person.available_jobs || [];
@@ -130,7 +130,7 @@ const years = Array.from({ length: currentYear - 1949 }, (_, i) => currentYear -
               { key: "genre", label: m.filter_genre(), options: sortByLabel(CREDIT_GENRES.map((g) => ({ value: g, label: genreLabel(g) }))), selected: genre },
               { key: "year", label: m.filter_year(), options: years.map((y) => ({ value: String(y), label: String(y) })), selected: year.map(String) },
               ...(availableJobs.length > 1
-                ? [{ key: "credit_job", label: m.person_filter_job(), options: availableJobs.map((j) => ({ value: j, label: departmentLabel(j) })), selected: creditJob ? [creditJob] : [], multi: false }]
+                ? [{ key: "credit_activity", label: m.person_filter_job(), options: availableJobs.map((j) => ({ value: j, label: departmentLabel(j) })), selected: creditActivity ? [creditActivity] : [], multi: false }]
                 : []),
               {
                 key: "min_rating",
@@ -146,7 +146,7 @@ const years = Array.from({ length: currentYear - 1949 }, (_, i) => currentYear -
           />
         </div>
         {creditGroups.length === 0 ? (
-          (collection || genre.length > 0 || year.length > 0 || minRating || creditJob) && (
+          (collection || genre.length > 0 || year.length > 0 || minRating || creditActivity) && (
             <p class="text-zinc-500 text-sm">{m.person_no_matching_credits()}</p>
           )
         ) : (

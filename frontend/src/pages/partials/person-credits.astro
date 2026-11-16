@@ -17,6 +17,8 @@ const minRating = Astro.url.searchParams.get("min_rating") ?? "";
 const kindParam = Astro.url.searchParams.get("credit_kind");
 const creditKind: "movie" | "series" | undefined = kindParam === "movie" || kindParam === "series" ? kindParam : undefined;
 const creditJob = Astro.url.searchParams.get("credit_job") || undefined;
+// The page's activity filter rides along, so "Load more" pages the same group the page shows.
+const creditActivity = Astro.url.searchParams.get("credit_activity") || undefined;
 
 if (!personId) {
   return new Response(null, { status: 400 });
@@ -24,7 +26,7 @@ if (!personId) {
 
 let person: Awaited<ReturnType<typeof api.media.getPerson>>;
 try {
-  person = await api.media.getPerson(personId, page, token, { collection, genre, year, minRating, creditKind, creditJob });
+  person = await api.media.getPerson(personId, page, token, { collection, genre, year, minRating, creditKind, creditJob, creditActivity });
 } catch {
   return new Response(null, { status: 500 });
 }

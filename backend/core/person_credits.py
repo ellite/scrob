@@ -1,6 +1,6 @@
 """Merge a person's TMDB credits per title and group them by media kind and credit group."""
 
-from core.credit_order import CREDIT_ORDER, role_group, role_sort_key
+from core.credit_order import CREDIT_ORDER, role_group, sort_roles
 
 _CREW_SCORE_WEIGHT = {"Directing": 1.0, "Writing": 0.9, "Production": 0.7, "Creator": 1.0}
 
@@ -54,19 +54,26 @@ def format_person_credits(credits: dict, poster_url) -> list[dict]:
     return result
 
 
-def group_person_credits(titles: list[dict]) -> list[dict]:
+def group_person_credits(titles: list[dict], activity: str | None = None) -> list[dict]:
     """Group merged titles by (kind, credit group): movies before shows, then the order of
     core.credit_order (acting, directing, story, camera, editing, music, the rest, production last).
 
-    A title with roles in several groups appears in each, showing only that group's jobs
-    (Actor: the character names), best job first.
+    A title has at most two entries: Actor (the character names) and one crew entry with all
+    crew jobs, best job first, filed under the group of that best job - the same rule that
+    places a person on a title's crew list. With `activity` (a credit group) only that group
+    is built, and every title with a job in it is filed there, so a secondary job stays findable.
     """
     groups: dict[tuple[str, str], list[dict]] = {}
     for title in titles:
-        by_group: dict[str, list[dict]] = {}
-        for role in sorted(title.get("roles", []), key=role_sort_key):
-            by_group.setdefault(role_group(role), []).append(role)
-        for group, roles in by_group.items():
+        roles = title.get("roles", [])
+        actor = [r for r in roles if role_group(r) == "Actor"]
+        crew = sort_roles([r for r in roles if role_group(r) != "Actor"])
+        entries = []
+        if actor and (not activity or activity == "Actor"):
+            entries.append(("Actor", actor))
+        if crew and (not activity or any(role_group(r) == activity for r in crew)):
+            entries.append((activity or role_group(crew[0]), crew))
+        for group, roles in entries:
             item = {k: v for k, v in title.items() if k != "roles"}
             if group == "Actor":
                 item["character"] = " / ".join(dict.fromkeys(r["character"] for r in roles if r["character"])) or None

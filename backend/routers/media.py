@@ -39,7 +39,7 @@ from core.episode_order import (
 from models.profile import UserProfileData
 from core import tmdb
 from core.identity import find_media
-from core.credit_order import CREDIT_ORDER
+from core.credit_order import CREDIT_ORDER, role_group
 from core.person_credits import format_person_credits, group_person_credits
 from core.watch_stats import get_watch_stats
 from core.limiter import limiter
@@ -2001,6 +2001,7 @@ async def get_person_details(
     grouped: bool = Query(False),  # also return `credit_groups` (kind x department, first page each)
     credit_kind: Literal["movie", "series"] | None = Query(None),
     credit_job: str | None = Query(None, max_length=100),  # credit group, e.g. "Directing"
+    credit_activity: str | None = Query(None, max_length=100),  # titles with any job in this credit group
     db: AsyncSession = Depends(get_db),
     current_user: User | None = Depends(get_optional_user_or_api_key),
 ):
@@ -2054,11 +2055,14 @@ async def get_person_details(
 
         # Group the full filtered filmography before any page is sliced, so group
         # totals and the job list are not limited to the current page.
-        all_groups = group_person_credits(deduped)
-        available_jobs = sorted({g["job"] for g in all_groups}, key=CREDIT_ORDER.index)
+        # A crew entry is filed under its best job only; the activity filter offers every
+        # group the person has a job in, so a secondary job can still be selected.
+        all_groups = group_person_credits(deduped, credit_activity)
+        available_jobs = sorted({role_group(r) for c in deduped for r in c.get("roles", [])},
+                                key=CREDIT_ORDER.index)
         for credit in deduped:
             credit.pop("roles", None)
-        if credit_kind or credit_job:
+        if credit_kind or credit_job or credit_activity:
             all_groups = [g for g in all_groups
                           if (not credit_kind or g["kind"] == credit_kind)
                           and (not credit_job or g["job"] == credit_job)]
@@ -2066,7 +2070,7 @@ async def get_person_details(
             deduped = list({(item["type"], item["tmdb_id"]): item
                             for g in all_groups for item in g["credits"]}.values())
         total_credits = len(deduped)
-        page_size = _PERSON_GROUP_PAGE_SIZE if (grouped or credit_kind or credit_job) else _PERSON_PAGE_SIZE
+        page_size = _PERSON_GROUP_PAGE_SIZE if (grouped or credit_kind or credit_job or credit_activity) else _PERSON_PAGE_SIZE
         start = (page - 1) * page_size
         top_credits = deduped[start:start + page_size]
         credit_groups = [{**g, "credits": g["credits"][:page_size]} for g in all_groups] if grouped else []

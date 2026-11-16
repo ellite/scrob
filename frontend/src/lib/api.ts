@@ -1448,13 +1448,14 @@ export const api = {
       personId: number,
       page: number = 1,
       token?: string,
-      filters?: { collection?: "in" | "out" | ""; genre?: string[]; year?: number[]; minRating?: string; grouped?: boolean; creditKind?: "movie" | "series"; creditJob?: string },
+      filters?: { collection?: "in" | "out" | ""; genre?: string[]; year?: number[]; minRating?: string; grouped?: boolean; creditKind?: "movie" | "series"; creditJob?: string; creditActivity?: string },
     ) =>
       get<PersonDetail>(`/media/person/${personId}`, {
         page,
         grouped: filters?.grouped || undefined,
         credit_kind: filters?.creditKind || undefined,
         credit_job: filters?.creditJob || undefined,
+        credit_activity: filters?.creditActivity || undefined,
         collection: filters?.collection || undefined,
         genre: filters?.genre?.length ? filters.genre : undefined,
         year: filters?.year?.length ? filters.year : undefined,

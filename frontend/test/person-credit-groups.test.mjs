@@ -12,11 +12,12 @@ async function source(...parts) {
 
 test("person page requests grouped credits and offers a job filter that keeps the other filters", async () => {
   const page = await source("src", "pages", "person", "[id].astro");
-  assert.match(page, /grouped:\s*true,\s*creditJob/);
-  assert.match(page, /key:\s*"credit_job", label:\s*m\.person_filter_job\(\)/);
+  // The filter is an activity (any job in the group), not the group a title is filed under.
+  assert.match(page, /key:\s*"credit_activity", label:\s*m\.person_filter_job\(\)/);
   assert.match(page, /<PersonCreditGroups groups=\{creditGroups\}/);
   // The library, genre, year and rating filters stay part of the request.
-  assert.match(page, /\{ collection, genre, year, minRating, grouped: true, creditJob \}/);
+  assert.match(page, /\{ collection, genre, year, minRating, grouped: true, creditActivity \}/);
+  assert.doesNotMatch(page, /searchParams\.get\("credit_job"\)/);
 });
 
 test("credit groups load more per group through the partial with the active filters", async () => {
@@ -29,7 +30,11 @@ test("credit groups load more per group through the partial with the active filt
   const partial = await source("src", "pages", "partials", "person-credits.astro");
   assert.match(partial, /searchParams\.get\("credit_kind"\)/);
   assert.match(partial, /searchParams\.get\("credit_job"\)/);
-  assert.match(partial, /minRating, creditKind, creditJob/);
+  assert.match(partial, /searchParams\.get\("credit_activity"\)/);
+  assert.match(partial, /minRating, creditKind, creditJob, creditActivity/);
+
+  const api = await source("src", "lib", "api.ts");
+  assert.match(api, /credit_activity: filters\?\.creditActivity/);
 });
 
 test("every person-page text and department name is localized in all languages", async () => {

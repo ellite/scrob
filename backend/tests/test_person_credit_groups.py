@@ -42,45 +42,65 @@ class GroupPersonCreditsTests(unittest.TestCase):
     def test_groups_by_kind_then_department_with_movies_first(self):
         titles = format_person_credits({
             "cast": [credit(1, character="Hero"), credit(2, "tv", character="Cop")],
-            "crew": [crew(3, "Director", "Directing"), crew(3, "Producer", "Production"),
+            "crew": [crew(3, "Director", "Directing"), crew(5, "Producer", "Production"),
                      crew(4, "Writer", "Writing", "tv")]}, lambda p: p)
         groups = group_person_credits(titles)
         self.assertEqual([(g["kind"], g["job"], g["total_credits"]) for g in groups],
                          [("movie", "Actor", 1), ("movie", "Directing", 1), ("movie", "Production", 1),
                           ("series", "Actor", 1), ("series", "Story", 1)])
 
-    def test_title_with_several_departments_appears_in_each_group_with_that_departments_jobs(self):
+    def test_crew_entry_appears_once_in_the_group_of_its_best_job_with_all_jobs(self):
         titles = format_person_credits({
             "cast": [credit(1, character="Hero")],
             "crew": [crew(1, "Director", "Directing"), crew(1, "Screenplay", "Writing"),
                      crew(1, "Writer", "Writing")]}, lambda p: p)
-        groups = {g["job"]: g["credits"][0] for g in group_person_credits(titles)}
-        self.assertEqual(set(groups), {"Actor", "Directing", "Story"})
-        self.assertEqual(groups["Actor"]["character"], "Hero")
-        self.assertEqual(groups["Directing"]["jobs"], ["Director"])
-        self.assertEqual(groups["Story"]["jobs"], ["Screenplay", "Writer"])
+        groups = {g["job"]: g["credits"] for g in group_person_credits(titles)}
+        self.assertEqual(set(groups), {"Actor", "Directing"})
+        self.assertEqual(groups["Actor"][0]["character"], "Hero")
+        self.assertEqual(groups["Directing"][0]["jobs"], ["Director", "Screenplay", "Writer"])
 
-    def test_key_jobs_come_first_then_the_rest_by_name(self):
-        titles = format_person_credits({"crew": [
-            crew(1, "Associate Producer", "Production"), crew(1, "Executive Producer", "Production"),
-            crew(1, "Line Producer", "Production"), crew(1, "Producer", "Production"),
-            crew(1, "Writer", "Writing"), crew(1, "Characters", "Writing"), crew(1, "Screenplay", "Writing"),
-            crew(1, "Composer", "Sound"), crew(1, "Sound Mixer", "Sound"),
-            crew(1, "Original Music Composer", "Sound")]}, lambda p: p)
-        jobs = {g["job"]: g["credits"][0]["jobs"] for g in group_person_credits(titles)}
-        self.assertEqual(jobs["Production"], ["Producer", "Executive Producer", "Associate Producer", "Line Producer"])
-        self.assertEqual(jobs["Story"], ["Screenplay", "Writer", "Characters"])
-        self.assertEqual(jobs["Music"], ["Original Music Composer", "Composer"])
-        self.assertEqual(jobs["Other"], ["Sound Mixer"])
+    def test_key_job_of_a_later_group_beats_a_minor_job_of_an_earlier_one(self):
+        # Same rule as a person's position on title pages: Executive Producer is a key job,
+        # Camera Operator is not, so the title is filed under Production.
+        titles = format_person_credits({"crew": [crew(1, "Camera Operator", "Camera"),
+                                                 crew(1, "Executive Producer", "Production")]}, lambda p: p)
+        groups = group_person_credits(titles)
+        self.assertEqual([(g["job"], g["credits"][0]["jobs"]) for g in groups],
+                         [("Production", ["Executive Producer", "Camera Operator"])])
 
-    def test_groups_follow_the_users_order_with_production_last(self):
+    def test_activity_files_every_title_with_a_job_there_under_that_group(self):
         titles = format_person_credits({
             "cast": [credit(1, character="Hero")],
-            "crew": [crew(1, "Producer", "Production"), crew(1, "Gaffer", "Lighting"),
-                     crew(1, "Special Thanks", "Thanks"), crew(1, "Visual Effects Supervisor", "Visual Effects"),
-                     crew(1, "Original Music Composer", "Sound"), crew(1, "Editor", "Editing"),
-                     crew(1, "Director of Photography", "Camera"), crew(1, "Screenplay", "Writing"),
-                     crew(1, "Director", "Directing")]}, lambda p: p)
+            "crew": [crew(1, "Camera Operator", "Camera"), crew(1, "Executive Producer", "Production"),
+                     crew(2, "Director", "Directing")]}, lambda p: p)
+        camera = group_person_credits(titles, activity="Camera")
+        self.assertEqual([(g["job"], [c["tmdb_id"] for c in g["credits"]]) for g in camera], [("Camera", [1])])
+        self.assertEqual(camera[0]["credits"][0]["jobs"], ["Executive Producer", "Camera Operator"])
+        self.assertEqual([g["job"] for g in group_person_credits(titles, activity="Actor")], ["Actor"])
+
+    def test_key_jobs_come_first_then_the_rest_by_name(self):
+        def jobs(*roles):
+            titles = format_person_credits({"crew": [crew(1, job, dept) for job, dept in roles]}, lambda p: p)
+            return group_person_credits(titles)[0]["credits"][0]["jobs"]
+        self.assertEqual(jobs(("Associate Producer", "Production"), ("Executive Producer", "Production"),
+                              ("Line Producer", "Production"), ("Producer", "Production")),
+                         ["Producer", "Executive Producer", "Associate Producer", "Line Producer"])
+        self.assertEqual(jobs(("Writer", "Writing"), ("Characters", "Writing"), ("Screenplay", "Writing")),
+                         ["Screenplay", "Writer", "Characters"])
+        # Key jobs of every group first (group order), then the rest.
+        self.assertEqual(jobs(("Composer", "Sound"), ("Sound Mixer", "Sound"), ("Original Music Composer", "Sound"),
+                              ("Associate Producer", "Production"), ("Producer", "Production")),
+                         ["Original Music Composer", "Composer", "Producer", "Sound Mixer", "Associate Producer"])
+
+    def test_groups_follow_the_users_order_with_production_last(self):
+        # One title per group: each title's best job decides its group.
+        titles = format_person_credits({
+            "cast": [credit(1, character="Hero")],
+            "crew": [crew(10, "Producer", "Production"), crew(2, "Gaffer", "Lighting"),
+                     crew(3, "Special Thanks", "Thanks"), crew(4, "Visual Effects Supervisor", "Visual Effects"),
+                     crew(5, "Original Music Composer", "Sound"), crew(6, "Editor", "Editing"),
+                     crew(7, "Director of Photography", "Camera"), crew(8, "Screenplay", "Writing"),
+                     crew(9, "Director", "Directing")]}, lambda p: p)
         self.assertEqual([g["job"] for g in group_person_credits(titles)],
                          ["Actor", "Directing", "Story", "Camera", "Editing", "Music",
                           "Effects", "Other", "Thanks", "Production"])
@@ -108,7 +128,7 @@ class PersonGroupEndpointTests(unittest.IsolatedAsyncioTestCase):
                 item["in_library"] = item["tmdb_id"] == 1
 
         args = dict(person_id=99, page=1, collection=None, genre=[], year=[], min_rating=None,
-                    grouped=True, credit_kind=None, credit_job=None, db=db,
+                    grouped=True, credit_kind=None, credit_job=None, credit_activity=None, db=db,
                     current_user=SimpleNamespace(id=7))
         args.update(overrides)
         with patch.object(media, "get_user_tmdb_key", new=AsyncMock(return_value="synthetic-key")), \
@@ -157,6 +177,34 @@ class PersonGroupEndpointTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["total_credits"], 1)
         self.assertEqual([c["tmdb_id"] for c in result["credits"]], [2])
         self.assertEqual(result["available_jobs"], ["Actor", "Directing", "Story"])
+
+    async def test_activity_filter_finds_a_secondary_job_that_the_group_page_does_not_list(self):
+        source = {"crew": [crew(1, "Executive Producer", "Production"), crew(1, "Camera Operator", "Camera"),
+                           crew(2, "Producer", "Production")]}
+        # Unfiltered, title 1 is filed under its best job (Production) only ...
+        plain = await self.call(source)
+        self.assertEqual([(g["job"], g["total_credits"]) for g in plain["credit_groups"]], [("Production", 2)])
+        # ... yet the activity filter offers Camera and finds it there.
+        self.assertEqual(plain["available_jobs"], ["Camera", "Production"])
+        camera = await self.call(source, credit_activity="Camera")
+        self.assertEqual([(g["job"], [c["tmdb_id"] for c in g["credits"]]) for g in camera["credit_groups"]],
+                         [("Camera", [1])])
+        self.assertEqual(camera["total_credits"], 1)
+        # "Load more" of the unfiltered Production group pages exactly that group ...
+        page = await self.call(source, grouped=False, credit_kind="movie", credit_job="Production")
+        self.assertEqual(sorted(c["tmdb_id"] for c in page["credits"]), [1, 2])
+        # ... and under the filter (the page's credit_activity rides along) the filtered group.
+        page = await self.call(source, grouped=False, credit_kind="movie", credit_job="Camera",
+                               credit_activity="Camera")
+        self.assertEqual([c["tmdb_id"] for c in page["credits"]], [1])
+        # An empty filter value means no filter, as in the flat list.
+        empty = await self.call(source, credit_activity="")
+        self.assertEqual(empty["credit_groups"], plain["credit_groups"])
+
+    async def test_unfiltered_group_page_does_not_list_a_secondary_job(self):
+        source = {"crew": [crew(1, "Executive Producer", "Production"), crew(1, "Camera Operator", "Camera")]}
+        page = await self.call(source, grouped=False, credit_kind="movie", credit_job="Camera")
+        self.assertEqual(page["credits"], [])
 
     async def test_collection_filter_is_applied_before_group_totals(self):
         source = {"cast": [credit(1), credit(2)], "crew": [crew(1, "Director", "Directing")]}
