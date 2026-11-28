@@ -3,7 +3,7 @@
 // exactly the original star; otherwise the chosen MDBList source (linked to the
 // source's page when MDBList provides one), with TMDB next to it or as fallback.
 import { api } from "../lib/api";
-import { SOURCE_META, formatValue, type ExtSource, type RatingSource } from "../lib/externalRatings";
+import { SOURCE_META, formatValue, prefixHtml, type ExtSource, type RatingSource } from "../lib/externalRatings";
 
 interface Props {
   kind: "movie" | "show";
@@ -44,9 +44,8 @@ const Tag = ext?.url ? "a" : "span";
     class={`flex items-center gap-1.5 font-black text-zinc-100 ${ext.url ? "hover:underline" : ""} ${showTmdb && tmdbRating ? "" : extraClass}`}
     title={ext.value != null ? meta.name : `No ${meta.name} rating`}
   >
-    {meta.icon
-      ? <span class="text-lg leading-none">{meta.icon}</span>
-      : <span class="text-xs font-black tracking-tight opacity-80">{meta.short}</span>}
+    <span class="sr-only">{meta.name} </span>
+    <Fragment set:html={prefixHtml(ext.source)} />
     {ext.value != null ? formatValue(ext.source, ext.value) : "–"}
   </Tag>
 )}

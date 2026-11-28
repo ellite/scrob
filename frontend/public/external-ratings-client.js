@@ -26,8 +26,8 @@
   const star = (r) => '<span class="text-yellow-400 inline-flex items-center gap-1"><span class="leading-none">★</span>' + escHtml(r) + "</span>";
   const sep = '<span class="ext-sep w-px h-3 bg-zinc-600 mx-0.5"></span>';
   const ext = (text, pending) =>
-    '<span class="ext-rt inline-flex items-center gap-1 ' + (pending ? "text-zinc-500 animate-pulse" : "text-zinc-100") +
-    '" title="' + meta.name + '">' + meta.prefix + text + "</span>";
+    '<span class="ext-rt inline-flex items-center gap-1 ' + (pending ? "text-white/70 animate-pulse" : "text-white") +
+    '" title="' + escHtml(meta.name) + '"><span class="sr-only">' + escHtml(meta.name) + ' </span>' + meta.prefix + text + "</span>";
 
   function badgeHtml(tmdb, state, value) {
     // state: "value" | "missing" | "pending"

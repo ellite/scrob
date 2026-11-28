@@ -50,10 +50,11 @@ async function runClient(el, data, responses = {}) {
   const fetched = [];
   const observed = [];
   let ioCb;
+  let scan;
   const sandbox = {
     window: { __extRatings: data },
     document: { querySelectorAll: () => [el].filter((e) => !e.dataset.extSeen), addEventListener() {}, documentElement: {} },
-    MutationObserver: class { observe() {} },
+    MutationObserver: class { constructor(cb) { scan = cb; } observe() {} },
     IntersectionObserver: class { constructor(cb) { ioCb = cb; } observe(t) { observed.push(t); } unobserve() {} },
     fetch: async (url) => {
       fetched.push(url);
@@ -64,7 +65,7 @@ async function runClient(el, data, responses = {}) {
   };
   vm.runInNewContext(js, sandbox);
   const reveal = async () => { for (const t of observed) await ioCb([{ isIntersecting: true, target: t }]); await new Promise((r) => setTimeout(r, 0)); await new Promise((r) => setTimeout(r, 0)); };
-  return { fetched, observed, reveal };
+  return { fetched, observed, reveal, rescan: scan };
 }
 
 const meta = { name: "IMDb", fmt: "dec", prefix: "IMDb " };
@@ -155,3 +156,26 @@ test("TMDB rating is HTML-escaped when re-rendered", async () => {
   await runClient(el, base({ missing: ["m603"] }));
   assert.doesNotMatch(el.innerHTML, /<img/);
 });
+
+// BEL-99: poster pills keep a dark background in both themes. Values and
+// placeholders must use fixed foregrounds rather than theme-remapped zinc.
+for (const state of ['cached', 'missing', 'pending']) {
+  test(`poster ${state} foreground and repeated scans stay stable`, async () => {
+    const el = new FakeEl(await renderCard('index', '7.9'));
+    const data = base(state === 'cached' ? { values: { m603: 8.1 } } : state === 'missing' ? { missing: ['m603'] } : {});
+    const client = await runClient(el, data);
+    const initial = el.innerHTML;
+    for (let i = 0; i < 10; i++) client.rescan();
+    assert.equal(el.innerHTML, initial);
+    assert.equal((el.innerHTML.match(/class="ext-rt /g) || []).length, 1);
+    assert.match(el.innerHTML, state === 'pending' ? /text-white\/70 animate-pulse/ : /text-white/);
+    assert.doesNotMatch(el.innerHTML, /text-zinc-/);
+    if (state === 'pending') {
+      await client.reveal();
+      client.rescan();
+      assert.equal((el.innerHTML.match(/class="ext-rt /g) || []).length, 1);
+      assert.match(el.innerHTML, /text-white/);
+      assert.doesNotMatch(el.innerHTML, /animate-pulse/);
+    }
+  });
+}

@@ -7,18 +7,19 @@
 // fills in titles that aren't cached yet (and badges drawn by client-side
 // scripts) as they scroll into view.
 import { api } from "./api";
+import { ratingSourceIconHtml } from "./ratingSourceIcons";
 
 export type RatingSource = "tmdb" | "imdb" | "tomatometer" | "popcornmeter" | "metacritic" | "letterboxd" | "trakt";
 export type ExtSource = Exclude<RatingSource, "tmdb">;
 type Fmt = "pct" | "dec1" | "int";
 
-export const SOURCE_META: Record<ExtSource, { name: string; icon?: string; short?: string; fmt: Fmt }> = {
-  imdb:         { name: "IMDb",                          short: "IMDb",  fmt: "dec1" },
-  tomatometer:  { name: "Rotten Tomatoes Tomatometer",   icon: "🍅",     fmt: "pct" },
-  popcornmeter: { name: "Rotten Tomatoes Popcornmeter",  icon: "🍿",     fmt: "pct" },
-  metacritic:   { name: "Metacritic",                    short: "MC",    fmt: "int" },
-  letterboxd:   { name: "Letterboxd",                    short: "LB",    fmt: "dec1" },
-  trakt:        { name: "Trakt",                         short: "Trakt", fmt: "pct" },
+export const SOURCE_META: Record<ExtSource, { name: string; fmt: Fmt }> = {
+  imdb:         { name: "IMDb", fmt: "dec1" },
+  tomatometer:  { name: "Rotten Tomatoes Tomatometer", fmt: "pct" },
+  popcornmeter: { name: "Rotten Tomatoes Popcornmeter", fmt: "pct" },
+  metacritic:   { name: "Metacritic", fmt: "int" },
+  letterboxd:   { name: "Letterboxd", fmt: "dec1" },
+  trakt:        { name: "Trakt", fmt: "pct" },
 };
 
 export const SOURCE_OPTIONS: { value: RatingSource; label: string }[] = [
@@ -38,12 +39,9 @@ export function formatValue(source: ExtSource, value: number): string {
   return value.toFixed(1);
 }
 
-/** The icon or short label in front of the value. */
+/** Trusted inline marks shared by detail pages, SSR badges and client bootstrap. */
 export function prefixHtml(source: ExtSource): string {
-  const m = SOURCE_META[source];
-  return m.icon
-    ? `<span class="leading-none">${m.icon}</span>`
-    : `<span class="text-[0.8em] font-black tracking-tight opacity-80">${m.short}</span>`;
+  return ratingSourceIconHtml(source);
 }
 
 const escapeHtml = (s: string) =>
@@ -60,8 +58,8 @@ export const SEPARATOR_HTML = `<span class="ext-sep w-px h-3 bg-zinc-600 mx-0.5"
 export function extPartHtml(source: ExtSource, value: number | null, pending = false): string {
   const meta = SOURCE_META[source];
   const text = pending ? "…" : value == null ? "–" : formatValue(source, value);
-  const cls = pending ? "text-zinc-500 animate-pulse" : "text-zinc-100";
-  return `<span class="ext-rt inline-flex items-center gap-1 ${cls}" title="${meta.name}">${prefixHtml(source)}${text}</span>`;
+  const cls = pending ? "text-white/70 animate-pulse" : "text-white";
+  return `<span class="ext-rt inline-flex items-center gap-1 ${cls}" title="${meta.name}"><span class="sr-only">${meta.name} </span>${prefixHtml(source)}${text}</span>`;
 }
 
 export interface RatingContext {
@@ -72,25 +70,23 @@ export interface RatingContext {
   missing: Set<string>;
 }
 
-// One /external-ratings/map call per user per few seconds, shared by every
-// poster on the page (and by quick back-to-back navigations).
-const MAP_TTL_MS = 10_000;
-const mapCache = new Map<string, { at: number; ctx: Promise<RatingContext | null> }>();
+// Share one lookup across posters in a request. Never reuse user preferences
+// across navigations: Settings can change either source or TMDB visibility.
+const mapCache = new WeakMap<App.Locals, Promise<RatingContext | null>>();
 
 /** Null when the user shows TMDB (the default) - callers then render exactly as before. */
 export function ratingContext(locals: App.Locals): Promise<RatingContext | null> {
-  const source = (locals.settings as any)?.rating_source as RatingSource | undefined;
-  const token = locals.token;
+  const source: string | undefined = locals.settings?.rating_source;
+  const token: string | undefined = locals.token;
   if (!token || !source || source === "tmdb") return Promise.resolve(null);
-  const hit = mapCache.get(token);
-  if (hit && Date.now() - hit.at < MAP_TTL_MS) return hit.ctx;
-  const ctx = api.externalRatings.map(token)
+  const hit: Promise<RatingContext | null> | undefined = mapCache.get(locals);
+  if (hit) return hit;
+  const ctx: Promise<RatingContext | null> = api.externalRatings.map(token)
     .then((m) => (m.source === "tmdb" ? null : {
       source: m.source as ExtSource, showTmdb: m.show_tmdb, values: m.values, stale: m.stale, missing: new Set(m.missing),
     }))
     .catch(() => null);
-  mapCache.set(token, { at: Date.now(), ctx });
-  if (mapCache.size > 200) mapCache.delete(mapCache.keys().next().value!);
+  mapCache.set(locals, ctx);
   return ctx;
 }
 

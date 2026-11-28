@@ -452,3 +452,14 @@ video::-webkit-media-text-track-display-backdrop,
 video::-webkit-media-text-track-container {
   font-size: clamp(1.1rem, 2vw, 2.2rem) !important;
 }
+
+/* Compact poster marks; detail and connection logos retain their sizing. */
+.ext-rt svg[data-rating-source="imdb"] {
+  width: 18px;
+  height: 12px;
+}
+
+.ext-rt svg[data-rating-source="trakt"] {
+  width: 12px;
+  height: 12px;
+}
