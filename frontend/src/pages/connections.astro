@@ -270,7 +270,7 @@ const sonarrConfigured   = !!(settings.sonarr_url && settings.sonarr_token);
                             ))}
                           </select>
                         </div>
-                        {conn.type !== "arvio" && conn.type !== "nuvio" && conn.type !== "stremio" && (
+                        {conn.type !== "arvio" && (
                           <div class="flex items-center justify-between gap-4">
                             <label class="text-sm text-zinc-300">{m.conn_push_interval()}</label>
                             <select class="conn-auto-push bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-zinc-100 focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all cursor-pointer" data-conn-id={conn.id}>
@@ -4958,6 +4958,7 @@ const sonarrConfigured   = !!(settings.sonarr_url && settings.sonarr_token);
       const isArvio = type === 'arvio';
       const isStremio = type === 'stremio';
       const isCloud = isNuvio || isStremio || isArvio;
+      document.getElementById('new-auto-push')?.closest('.flex')?.classList.toggle('hidden', isArvio);
       userIdRow?.classList.toggle('hidden', isPlex || isCloud);
       usernameRow?.classList.toggle('hidden', !isPlex);
       nuvioEmailRow?.classList.toggle('hidden', !(isNuvio || isArvio));
