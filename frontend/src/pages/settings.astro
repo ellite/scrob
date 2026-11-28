@@ -6,9 +6,15 @@ import { connectionIconHtml } from "../lib/connectionIcons";
 import { UI_LANGUAGES } from "../lib/ui-languages";
 import { m } from "../paraglide/messages.js";
 import { formatDateTime } from "../lib/format";
+import { SOURCE_OPTIONS } from "../lib/externalRatings";
 import { getViewerTimeZone } from "../lib/viewerTimeZone";
 
 const { token } = Astro.locals;
+const ratingSourceLabels: Record<string, string> = {
+  tmdb: m.settings_display_rating_source_tmdb(),
+  tomatometer: m.settings_display_rating_source_tomatometer(),
+  popcornmeter: m.settings_display_rating_source_popcornmeter(),
+};
 const [settings, me] = await Promise.all([
   Astro.locals.settings ?? api.auth.getSettings(token!),
   api.auth.me(token!),
@@ -289,6 +295,42 @@ try {
               />
               <div class="w-11 h-6 bg-zinc-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-500"></div>
             </label>
+          </div>
+          <div class="p-4 bg-zinc-900/60 rounded-xl border border-zinc-800 space-y-3">
+            <div class="flex items-start justify-between gap-6">
+              <div>
+                <p class="text-sm font-semibold text-zinc-100 mb-1">{m.settings_display_rating_source()}</p>
+                <p class="text-xs text-zinc-400">{m.settings_display_rating_source_description()}</p>
+                {!(settings.mdblist_connected || settings.has_global_mdblist_key) && (
+                  <p class="text-xs text-amber-400 mt-2" set:html={m.settings_display_rating_source_needs_key({ link: `<a href="/connections" class="underline">${m.settings_display_rating_source_connections()}</a>` })} />
+                )}
+              </div>
+              <select
+                id="rating-source-select"
+                name="rating_source"
+                class="shrink-0 bg-zinc-800 border border-zinc-600 text-zinc-100 text-sm rounded-lg px-3 py-2 focus:outline-none focus:border-blue-500"
+              >
+                {SOURCE_OPTIONS.map((o) => (
+                  <option value={o.value} selected={(settings.rating_source ?? "tmdb") === o.value}>{ratingSourceLabels[o.value] ?? o.label}</option>
+                ))}
+              </select>
+            </div>
+            <div id="rating-show-tmdb-row" class:list={["flex items-start justify-between gap-6 pt-3 border-t border-zinc-800", { hidden: (settings.rating_source ?? "tmdb") === "tmdb" }]}>
+              <div>
+                <p class="text-sm font-semibold text-zinc-100 mb-1">{m.settings_display_show_tmdb()}</p>
+                <p class="text-xs text-zinc-400">{m.settings_display_show_tmdb_description()}</p>
+              </div>
+              <label class="relative inline-flex items-center shrink-0 cursor-pointer mt-0.5">
+                <input
+                  type="checkbox"
+                  name="rating_show_tmdb"
+                  id="rating-show-tmdb-toggle"
+                  class="sr-only peer"
+                  checked={settings.rating_show_tmdb === true}
+                />
+                <div class="w-11 h-6 bg-zinc-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-500"></div>
+              </label>
+            </div>
           </div>
           <div class="flex items-start justify-between gap-6 p-4 bg-zinc-900/60 rounded-xl border border-zinc-800">
             <div>
@@ -2190,6 +2232,24 @@ try {
       });
     });
   }
+
+  const ratingSourceSelect = document.getElementById('rating-source-select') as HTMLSelectElement | null;
+  const ratingShowTmdbToggle = document.getElementById('rating-show-tmdb-toggle') as HTMLInputElement | null;
+  const patchRatingSettings = async (body: Record<string, unknown>) => {
+    const tok = (document.getElementById('app-data') as HTMLElement | null)?.dataset.token ?? '';
+    await fetch('/api/proxy/auth/settings', {
+      method: 'PATCH',
+      headers: { 'Authorization': `Bearer ${tok}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  };
+  ratingSourceSelect?.addEventListener('change', async () => {
+    document.getElementById('rating-show-tmdb-row')?.classList.toggle('hidden', ratingSourceSelect.value === 'tmdb');
+    await patchRatingSettings({ rating_source: ratingSourceSelect.value });
+  });
+  ratingShowTmdbToggle?.addEventListener('change', async () => {
+    await patchRatingSettings({ rating_show_tmdb: ratingShowTmdbToggle.checked });
+  });
 
   const minimalistNextUpToggle = document.getElementById('minimalist-next-up-toggle') as HTMLInputElement | null;
   if (minimalistNextUpToggle) {

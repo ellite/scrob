@@ -1,7 +1,7 @@
 import re
 from pydantic import BaseModel, EmailStr, Field, SecretStr, field_validator, model_validator, ConfigDict
 import re
-from typing import Optional
+from typing import Literal, Optional
 from datetime import datetime
 from models.base import UserRole, MediaType, PrivacyLevel
 
@@ -233,6 +233,8 @@ class UserSettings(BaseModel):
     show_play_button: Optional[bool] = None
     shuffle_next_up: Optional[bool] = None
     minimalist_next_up: Optional[bool] = None
+    rating_source: Optional[Literal["tmdb", "imdb", "tomatometer", "popcornmeter", "metacritic", "letterboxd", "trakt"]] = None
+    rating_show_tmdb: Optional[bool] = None
     next_up_by_recent_watch: Optional[bool] = None
     hide_watched_from_recently_added: Optional[bool] = None
     condense_history_by_show: Optional[bool] = None

@@ -2376,5 +2376,14 @@
   "stats_no_plays_period": "Aucune lecture sur cette période.",
   "lists_import_job_lost": "Le suivi de l’importation a été perdu (le serveur a peut-être redémarré). Vérifiez la liste, puis relancez l’importation pour la compléter.",
   "settings_episode_order_saved_tvdb": "Les nouvelles séries utiliseront l’ordre TVDB. Utilisez « Appliquer à toutes les séries existantes » pour celles que vous avez déjà.",
-  "settings_episode_order_saved_tmdb": "Les nouvelles séries utiliseront l’ordre TMDB."
+  "settings_episode_order_saved_tmdb": "Les nouvelles séries utiliseront l’ordre TMDB.",
+  "settings_display_rating_source": "Source de la note",
+  "settings_display_rating_source_description": "La note affichée sur les badges des affiches et les pages de titres. Les sources autres que TMDB proviennent de MDBList et reviennent à TMDB lorsqu’un titre n’y a pas de note.",
+  "settings_display_rating_source_needs_key": "Nécessite une clé API MDBList – ajoutez-en une dans {link}. D’ici là, seule la note TMDB est affichée.",
+  "settings_display_rating_source_connections": "Connexions",
+  "settings_display_rating_source_tmdb": "TMDB (par défaut)",
+  "settings_display_rating_source_tomatometer": "Rotten Tomatoes – Tomatometer (critiques)",
+  "settings_display_rating_source_popcornmeter": "Rotten Tomatoes – Popcornmeter (public)",
+  "settings_display_show_tmdb": "Afficher aussi la note TMDB",
+  "settings_display_show_tmdb_description": "Garde l’étoile TMDB dans le même badge, p. ex. « ★ 8.3 | 🍿 94% »."
 }

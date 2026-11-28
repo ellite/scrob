@@ -312,12 +312,16 @@ async def get_all_items(client_id: str, access_token: str) -> dict:
 
     Movie entries include: status, last_watched_at, user_rating, movie.ids.tmdb
     Show entries include: status, last_watched_at, user_rating, show.ids.tmdb,
-    and optionally seasons[].episodes[] with watched_at per episode.
+    and seasons[].episodes[] with watched_at per episode, including virtual
+    rows for bulk-completed titles (include_all_episodes=yes).
     """
     async with httpx.AsyncClient(timeout=120.0) as client:
         resp = await client.get(
             f"{SIMKL_BASE}/sync/all-items/",
-            params={"extended": "full", "episode_watched_at": "yes"},
+            params={
+                "extended": "full", "episode_watched_at": "yes",
+                "allow_rewatch": "yes", "include_all_episodes": "yes",
+            },
             headers=_headers(client_id, access_token),
         )
         resp.raise_for_status()

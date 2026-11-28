@@ -11,6 +11,7 @@ import TraktCommentsSection from "../../../components/TraktCommentsSection.astro
 import CastCrewSection from "../../../components/CastCrewSection.astro";
 import EpisodeOrderSelector from "../../../components/EpisodeOrderSelector.astro";
 import TvdbAttribution from "../../../components/TvdbAttribution.astro";
+import ExternalRating from "../../../components/ExternalRating.astro";
 import { api, type TvdbShow } from "../../../lib/api";
 import { formatSeasonTitle } from "../../../lib/media-format";
 import { countAiredRegularSeasons } from "../../../lib/seasonCount";
@@ -127,6 +128,7 @@ const posterPath = show
             <div class="flex flex-wrap items-center gap-3 mb-10">
               <div class="flex flex-wrap items-center gap-4 text-zinc-300 text-sm bg-zinc-900/40 p-3 rounded-xl border border-zinc-800/50 backdrop-blur-sm">
                 {year && <span class="font-bold">{year}</span>}
+                <ExternalRating kind="show" tmdbId={show.tmdb_id_cross} tmdbRating={null} />
                 <span class="font-medium text-zinc-400">{m.show_season_count({ count: seasonCount })}</span>
                 {show.age_rating && (
                   <span class="px-2 py-0.5 border border-zinc-600 rounded text-[10px] font-black text-zinc-400 tracking-widest">
