@@ -5,7 +5,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Query, HTTPException, BackgroundTasks
 from pydantic import BaseModel, model_validator
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from sqlalchemy import text, select, update, delete, func, cast, bindparam, DateTime, literal_column
+from sqlalchemy import text, select, update, delete, func, cast, bindparam, DateTime, literal_column, and_, or_
 from sqlalchemy.orm import selectinload
 from sqlalchemy.dialects.postgresql import insert, JSONB
 
@@ -28,7 +28,7 @@ from dateutil import parser
 from models.base import MediaType, CollectionSource
 from models.global_settings import GlobalSettings
 from core import arvio, jellyfin, emby, plex, nuvio, stremio, tmdb
-from core.scrobble_threshold import reached_threshold, scrobble_threshold_for
+from core.scrobble_threshold import reached_threshold, scrobble_threshold_for, TAIL_PROGRESS_THRESHOLD
 from core.jellyfin import get_jellyfin_tmdb_id
 import core.trakt as trakt_client
 from core.enrichment import enrich_media, is_unmapped_tvdb_episode, create_media_safely, enrich_media_safely, apply_media_change_safely, enrich_episode_from_tvdb
@@ -3057,6 +3057,8 @@ async def _run_jellyfin_sync(user_id: int, job_id: int, movie_limit: int, show_l
             if pushed_back:
                 print(f"Jellyfin sync job {job_id}: pushed watched state for {pushed_back} newly collected item(s).")
 
+            await _prune_obsolete_progress(db, user_id)
+
             print(f"Jellyfin sync job {job_id} completed. Stats: {stats}")
             # A pull only populates scrob's own data — it never automatically pushes to
             # other connections; users push explicitly per-service (the "Push" buttons).
@@ -3276,6 +3278,8 @@ async def _run_emby_sync(user_id: int, job_id: int, movie_limit: int, show_limit
             pushed_back = await _push_watched_back_to_source(db, user_id, conn, _push_back)
             if pushed_back:
                 print(f"Emby sync job {job_id}: pushed watched state for {pushed_back} newly collected item(s).")
+
+            await _prune_obsolete_progress(db, user_id)
 
             print(f"Emby sync job {job_id} completed. Stats: {stats}")
             # A pull only populates scrob's own data — it never automatically pushes to
@@ -4410,6 +4414,8 @@ async def _run_plex_sync(user_id: int, job_id: int, movie_limit: int, show_limit
                     await db.commit()
                     print(f"Plex sync job {job_id}: removed {len(removed_media_ids)} item(s) no longer in Plex.")
 
+            await _prune_obsolete_progress(db, user_id)
+
             print(f"Plex sync job {job_id} completed. Stats: {stats}")
             # A pull only populates scrob's own data — it never automatically pushes to
             # other connections; users push explicitly per-service (the "Push" buttons).
@@ -4804,10 +4810,19 @@ async def _apply_nuvio_progress(
     await db.commit()
 
 
-# A resume position stamped within this long before a completed watch is the
-# tail of the same viewing (a client reporting its final position as it
-# finishes), not a new partial rewatch.
+# A resume position stamped within this grace window after a completed watch is
+# only pruned if its position is near the end of the media (_TAIL_PROGRESS_THRESHOLD),
+# heuristically treated as a client reporting its final position / tail out of order
+# as playback finishes.
+#
+# Limitation: this heuristic cannot distinguish a client tail report from a genuine
+# rewatch where the user immediately restarted and seeked past the threshold within
+# the grace window; such seeked rewatches will be pruned. Genuine newer rewatches
+# with progress below this threshold within the window, or any rewatch dated after
+# the grace window, are preserved.
 _OBSOLETE_PROGRESS_GRACE = timedelta(minutes=5)
+_TAIL_PROGRESS_THRESHOLD = TAIL_PROGRESS_THRESHOLD
+_GUARDED_DELETE_BATCH = 400
 
 
 async def _prune_obsolete_progress(db: AsyncSession, user_id: int) -> int:
@@ -4816,20 +4831,32 @@ async def _prune_obsolete_progress(db: AsyncSession, user_id: int) -> int:
     Nuvio/Stremio imports record an episode's intermediate position while it is
     playing and its completed watch later, so Continue Watching kept showing
     the finished episode at its old percentage. A position is obsolete when the
-    newest completed watch of the same item is not older than it. A position
-    stamped after the last completion is a genuine rewatch in progress and is
-    kept. Compared against watch events rather than the Nuvio response so it
-    holds for already-known events and when playback-progress sync is off."""
+    newest completed watch of the same item is not older than it, or when it
+    falls within a grace window after completion and has progress at or above
+    _TAIL_PROGRESS_THRESHOLD (heuristically assumed to be a client reporting its
+    final position as playback ends).
+
+    Limitation: this heuristic cannot distinguish a delayed playback tail report
+    from a genuine rewatch where the user seeked past _TAIL_PROGRESS_THRESHOLD within
+    _OBSOLETE_PROGRESS_GRACE of completion. Genuine newer rewatches with partial
+    positions below the threshold within the grace window, or any position updated
+    after the grace window, are kept."""
     progress_rows = (
         await db.execute(
-            select(PlaybackProgress.id, PlaybackProgress.media_id, PlaybackProgress.updated_at).where(
+            select(
+                PlaybackProgress.id,
+                PlaybackProgress.media_id,
+                PlaybackProgress.updated_at,
+                PlaybackProgress.progress_percent,
+                PlaybackProgress.progress_seconds,
+            ).where(
                 PlaybackProgress.user_id == user_id
             )
         )
     ).all()
     if not progress_rows:
         return 0
-    media_ids = list({media_id for _, media_id, _ in progress_rows})
+    media_ids = list({media_id for _, media_id, _, _, _ in progress_rows})
     latest_watch: dict[int, datetime] = {}
     for i in range(0, len(media_ids), _MAX_IN_PARAMS):
         result = await db.execute(
@@ -4843,18 +4870,61 @@ async def _prune_obsolete_progress(db: AsyncSession, user_id: int) -> int:
             .group_by(WatchEvent.media_id)
         )
         latest_watch.update({media_id: watched_at for media_id, watched_at in result.all()})
-    obsolete_ids = [
-        progress_id
-        for progress_id, media_id, updated_at in progress_rows
+    obsolete_entries = [
+        (progress_id, updated_at, progress_percent, progress_seconds)
+        for progress_id, media_id, updated_at, progress_percent, progress_seconds in progress_rows
         if updated_at is not None
         and media_id in latest_watch
-        and updated_at <= latest_watch[media_id] + _OBSOLETE_PROGRESS_GRACE
+        and (
+            updated_at <= latest_watch[media_id]
+            or (
+                updated_at <= latest_watch[media_id] + _OBSOLETE_PROGRESS_GRACE
+                and (progress_percent or 0.0) >= _TAIL_PROGRESS_THRESHOLD
+            )
+        )
     ]
-    for i in range(0, len(obsolete_ids), _MAX_IN_PARAMS):
-        await db.execute(delete(PlaybackProgress).where(PlaybackProgress.id.in_(obsolete_ids[i : i + _MAX_IN_PARAMS])))
-    if obsolete_ids:
+    if not obsolete_entries:
+        return 0
+
+    deleted_count = 0
+    # Guarded deletion: prevent data loss if a concurrent transaction updated the row
+    # (e.g. to a newer genuine rewatch position, or a source sync like Nuvio/ARVIO writing
+    # updated progress with a retained or source-provided timestamp) between our read and delete.
+    # By guarding on all observed mutable fields:
+    # (PlaybackProgress.id == pid, PlaybackProgress.updated_at == obs_ts,
+    #  PlaybackProgress.progress_percent == obs_pct, PlaybackProgress.progress_seconds == obs_sec),
+    # any row modified since observation is preserved.
+    for i in range(0, len(obsolete_entries), _GUARDED_DELETE_BATCH):
+        batch = obsolete_entries[i : i + _GUARDED_DELETE_BATCH]
+        clauses = []
+        for pid, obs_ts, obs_pct, obs_sec in batch:
+            conds = [PlaybackProgress.id == pid]
+            if obs_ts is None:
+                conds.append(PlaybackProgress.updated_at.is_(None))
+            else:
+                conds.append(PlaybackProgress.updated_at == obs_ts)
+            if obs_pct is None:
+                conds.append(PlaybackProgress.progress_percent.is_(None))
+            else:
+                conds.append(PlaybackProgress.progress_percent == obs_pct)
+            if obs_sec is None:
+                conds.append(PlaybackProgress.progress_seconds.is_(None))
+            else:
+                conds.append(PlaybackProgress.progress_seconds == obs_sec)
+            clauses.append(and_(*conds))
+        guard = or_(*clauses) if len(clauses) > 1 else clauses[0]
+        res = await db.execute(
+            delete(PlaybackProgress).where(
+                PlaybackProgress.user_id == user_id,
+                guard,
+            )
+        )
+        if res.rowcount is not None and res.rowcount >= 0:
+            deleted_count += res.rowcount
+
+    if deleted_count > 0:
         await db.commit()
-    return len(obsolete_ids)
+    return deleted_count
 
 
 async def run_nuvio_sync(
@@ -6465,6 +6535,8 @@ async def _run_arvio_sync(
                             .values(processed_items=processed, updated_at=func.now())
                         )
                         await db.commit()
+
+            await _prune_obsolete_progress(db, user_id)
 
             await db.execute(
                 update(SyncJob)

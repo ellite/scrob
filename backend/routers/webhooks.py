@@ -565,15 +565,17 @@ def mark_pushed_watched(user_id: int, media_id: int) -> None:
     _recently_pushed_watched.setdefault((user_id, media_id), []).append(utcnow())
 
 
-def _consume_recently_pushed_watched(user_id: int, media_id: int) -> bool:
+def _consume_recently_pushed_watched(user_id: int, media_id: int) -> Optional[datetime]:
     key = (user_id, media_id)
     queue = _recently_pushed_watched.get(key)
     if not queue:
-        return False
+        return None
     pushed_at = queue.pop(0)
     if not queue:
         del _recently_pushed_watched[key]
-    return (utcnow() - pushed_at) < _PUSHED_WATCHED_TTL
+    if (utcnow() - pushed_at) < _PUSHED_WATCHED_TTL:
+        return pushed_at
+    return None
 
 
 async def _get_or_open_session(
@@ -760,7 +762,16 @@ async def _write_watch_event(
     if completed:
         # Echo of a mark-watched call Scrob itself just pushed to this server
         # (see the _recently_pushed_watched comment above) - not a real play.
-        if _consume_recently_pushed_watched(user_id, media_id):
+        pushed_at = _consume_recently_pushed_watched(user_id, media_id)
+        if pushed_at is not None:
+            delete_conds = [
+                PlaybackProgress.user_id == user_id,
+                PlaybackProgress.media_id == media_id,
+            ]
+            if isinstance(pushed_at, datetime):
+                delete_conds.append(PlaybackProgress.updated_at <= pushed_at)
+            await db.execute(delete(PlaybackProgress).where(*delete_conds))
+            await db.flush()
             return False
 
         # A single completed viewing is often reported by more than one webhook
@@ -771,7 +782,17 @@ async def _write_watch_event(
         # window (#390), since find_duplicate_watch_event doesn't care which
         # source either row came from.
         now = utcnow()
-        if await find_duplicate_watch_event(db, user_id, media_id, now, window_minutes) is not None:
+        duplicate_event = await find_duplicate_watch_event(db, user_id, media_id, now, window_minutes)
+        if duplicate_event is not None:
+            completed_at = getattr(duplicate_event, "watched_at", None) or getattr(duplicate_event, "created_at", None)
+            delete_conds = [
+                PlaybackProgress.user_id == user_id,
+                PlaybackProgress.media_id == media_id,
+            ]
+            if completed_at is not None:
+                delete_conds.append(PlaybackProgress.updated_at <= completed_at)
+            await db.execute(delete(PlaybackProgress).where(*delete_conds))
+            await db.flush()
             return True
         event = WatchEvent(
             user_id=user_id,

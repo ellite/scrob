@@ -131,10 +131,25 @@ class WriteWatchEventDedupTests(IsolatedAsyncioTestCase):
         # Simulates media.scrobble having already written a WatchEvent moments
         # ago, then media.stop firing for the same viewing. Not an echo, so
         # callers scrobbling this onward should still treat it as real (#369).
+        # Even though WatchEvent is not re-added, PlaybackProgress is still deleted (#584).
         db = _FakeDB(queued_scalars=[123])  # a recent WatchEvent id is found
         result = await _write_watch_event(db, user_id=1, media_id=2, progress_percent=1.0, progress_seconds=120, completed=True)
         self.assertEqual(len(db.added), 0)
         self.assertTrue(result)
+        delete_stmts = [str(s) for s in db.executed_statements if "playback_progress" in str(s).lower()]
+        self.assertEqual(len(delete_stmts), 1)
+        self.assertIn("DELETE FROM playback_progress", delete_stmts[0])
+
+    async def test_duplicate_completed_event_criteria_preserves_recent_rewatches(self):
+        # When duplicate WatchEvent has a known watched_at, the progress delete
+        # statement includes conditions restricting deletion to progress <= completed_at.
+        recent_watch = SimpleNamespace(watched_at=datetime(2026, 11, 1, 20, 0, 0), created_at=None)
+        db = _FakeDB(queued_scalars=[recent_watch])
+        result = await _write_watch_event(db, user_id=1, media_id=2, progress_percent=1.0, progress_seconds=120, completed=True)
+        self.assertTrue(result)
+        delete_stmts = [str(s) for s in db.executed_statements if "playback_progress" in str(s).lower()]
+        self.assertEqual(len(delete_stmts), 1)
+        self.assertIn("playback_progress.updated_at <=", delete_stmts[0].lower())
 
     async def test_echo_of_a_just_pushed_mark_watched_is_skipped(self):
         # Regression for #247/#251: pushing "mark watched" to Jellyfin/Emby can
@@ -142,6 +157,7 @@ class WriteWatchEventDedupTests(IsolatedAsyncioTestCase):
         # event is typically old (imported history), so the 5-minute dedup
         # above never catches it and it used to land as a brand new WatchEvent
         # stamped at push time - even though no recent duplicate is queued here.
+        # #584: echo consumption still cleans up lingering PlaybackProgress.
         mark_pushed_watched(user_id=1, media_id=2)
         db = _FakeDB(queued_scalars=[None])
         result = await _write_watch_event(db, user_id=1, media_id=2, progress_percent=1.0, progress_seconds=120, completed=True)
@@ -149,6 +165,10 @@ class WriteWatchEventDedupTests(IsolatedAsyncioTestCase):
         # False here is the signal callers use to also skip scrobbling this
         # row onward to Trakt/MDBList/Simkl/Bingebase (#369).
         self.assertFalse(result)
+        delete_stmts = [str(s) for s in db.executed_statements if "playback_progress" in str(s).lower()]
+        self.assertEqual(len(delete_stmts), 1)
+        self.assertIn("DELETE FROM playback_progress", delete_stmts[0])
+        self.assertIn("playback_progress.updated_at <=", delete_stmts[0].lower())
 
     async def test_echo_suppression_is_scoped_to_the_pushed_user_and_media(self):
         mark_pushed_watched(user_id=1, media_id=2)
