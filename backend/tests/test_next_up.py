@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, patch
 os.environ.setdefault("SECRET_KEY", "test-secret")
 os.environ.setdefault("DATABASE_URL", "postgresql+asyncpg://test:test@localhost/test")
 
-from routers.history import _refresh_next_episode_air_dates, _attach_show_last_watched, _compute_next_episode, _group_last_watched, _has_aired, _has_confirmed_air_date, _next_up_needs_live_fetch, _progress_percentages, _remaining_episode_stats, _stream_next_up_refresh, _next_episode_candidates_stmt, _last_watched_per_show_stmt, _next_up_gap_show_ids
+from routers.history import _refresh_next_episode_air_dates, _attach_show_last_watched, _compute_next_episode, _filter_completed_next_up, _group_last_watched, _has_aired, _has_confirmed_air_date, _next_up_needs_live_fetch, _progress_percentages, _remaining_episode_stats, _stream_next_up_refresh, _next_episode_candidates_stmt, _last_watched_per_show_stmt, _next_up_gap_show_ids
 from core.rewatch import capped_season_episode_counts
 
 
@@ -110,6 +110,20 @@ class NextEpisodeCandidatesStmtTests(unittest.TestCase):
     def test_the_next_episode_is_strictly_after_the_last_watched_one(self):
         sql, _ = self.compiled(1)
         self.assertIn("(media.season_number, media.episode_number) > (pos.season, pos.episode)", sql)
+
+
+class FilterCompletedNextUpTests(unittest.TestCase):
+    def test_completed_episode_is_hidden_from_next_up(self):
+        candidate = SimpleNamespace(id=12)
+        next_per_show = {3: candidate}
+
+        self.assertEqual(_filter_completed_next_up(next_per_show, {12}), {})
+
+    def test_unwatched_episode_remains_in_next_up(self):
+        candidate = SimpleNamespace(id=12)
+        next_per_show = {3: candidate}
+
+        self.assertEqual(_filter_completed_next_up(next_per_show, set()), next_per_show)
 
 
 class NextUpGapShowIdsTests(unittest.TestCase):

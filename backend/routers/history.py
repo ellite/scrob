@@ -941,6 +941,17 @@ def _attach_show_last_watched(items: list[dict], last_watched_at: dict[int, date
         item["last_watched_at"] = show_last_watched_at.isoformat() if show_last_watched_at else None
 
 
+def _filter_completed_next_up(
+    next_per_show: dict[int, Media],
+    completed_ids: set[int],
+) -> dict[int, Media]:
+    return {
+        show_id: media
+        for show_id, media in next_per_show.items()
+        if media.id not in completed_ids
+    }
+
+
 def _last_watched_per_show_stmt(watch_filters: list, by_recent: bool = False):
     """One row per show, computed in the database: the show's position
     (season, episode) and its most recent watched_at (a window max over the
@@ -1653,10 +1664,9 @@ async def get_next_up(
     if not next_per_show:
         return {"next_up": []}
 
-    # Remove episodes the user has already (re)watched. For a rewatching show
-    # this must check that rewatch's own progress, not full history - the
-    # candidate episode is very likely already in history from before the
-    # rewatch started, which shouldn't hide it again.
+    # For ordinary history, a previously completed next episode isn't a valid
+    # suggestion even when the position follows the most recent watch. During
+    # an explicit rewatch, use that cycle's progress instead of prior history.
     non_rewatch_ids = [m.id for m in next_per_show.values() if m.show_id not in active_rewatch_show_ids]
     rewatch_ids = [m.id for m in next_per_show.values() if m.show_id in active_rewatch_show_ids]
 
@@ -1681,6 +1691,9 @@ async def get_next_up(
             )
         )
         completed_ids |= {row[0] for row in rewatch_completed_result.all()}
+    next_per_show = _filter_completed_next_up(next_per_show, completed_ids)
+    if not next_per_show:
+        return {"next_up": []}
 
     hidden_set = set(settings.next_up_hidden_shows or []) if settings else set()
 
@@ -1690,8 +1703,7 @@ async def get_next_up(
     )
     next_up = [
         m for m in next_per_show.values()
-        if (by_recent or m.id not in completed_ids)
-        and (include_hidden or (m.show_id not in hidden_set and m.show_id not in dropped_show_ids))
+        if include_hidden or (m.show_id not in hidden_set and m.show_id not in dropped_show_ids)
         # Don't surface an episode that hasn't aired yet — the immediately-next
         # episode for the show, not a later one, so we simply show nothing for
         # this show until it airs rather than skipping ahead. An episode with
