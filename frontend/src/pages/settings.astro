@@ -297,7 +297,7 @@ try {
             </label>
           </div>
           <div class="p-4 bg-zinc-900/60 rounded-xl border border-zinc-800 space-y-3">
-            <div class="flex items-start justify-between gap-6">
+            <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-3 sm:gap-6">
               <div>
                 <p class="text-sm font-semibold text-zinc-100 mb-1">{m.settings_display_rating_source()}</p>
                 <p class="text-xs text-zinc-400">{m.settings_display_rating_source_description()}</p>
@@ -308,7 +308,7 @@ try {
               <select
                 id="rating-source-select"
                 name="rating_source"
-                class="shrink-0 bg-zinc-800 border border-zinc-600 text-zinc-100 text-sm rounded-lg px-3 py-2 focus:outline-none focus:border-blue-500"
+                class="w-full sm:w-auto sm:shrink-0 bg-zinc-800 border border-zinc-600 text-zinc-100 text-sm rounded-lg px-3 py-2 focus:outline-none focus:border-blue-500"
               >
                 {SOURCE_OPTIONS.map((o) => (
                   <option value={o.value} selected={(settings.rating_source ?? "tmdb") === o.value}>{ratingSourceLabels[o.value] ?? o.label}</option>
