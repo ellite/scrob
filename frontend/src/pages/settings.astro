@@ -383,6 +383,25 @@ try {
             </label>
           </div>
           <div class="p-4 bg-zinc-900/60 rounded-xl border border-zinc-800">
+            <p class="text-sm font-semibold text-zinc-100 mb-1">{m.settings_spoilers()}</p>
+            <p class="text-xs text-zinc-400 mb-3">{m.settings_spoilers_hint()}</p>
+            <div id="spoiler-settings" class="grid grid-cols-2 sm:grid-cols-3 gap-2">
+              {([
+                ["titles", m.settings_spoilers_titles()],
+                ["overviews", m.settings_spoilers_overviews()],
+                ["images", m.settings_spoilers_images()],
+                ["ratings", m.settings_spoilers_ratings()],
+                ["runtime", m.settings_spoilers_runtime()],
+                ["comments", m.settings_spoilers_comments()],
+              ] as const).map(([key, label]) => (
+                <label class="flex items-center gap-2 text-sm text-zinc-200 cursor-pointer">
+                  <input type="checkbox" class="w-4 h-4 rounded cursor-pointer" data-spoiler-setting={key} checked={(settings as any).spoiler_protection?.[key] === true} />
+                  {label}
+                </label>
+              ))}
+            </div>
+          </div>
+          <div class="p-4 bg-zinc-900/60 rounded-xl border border-zinc-800">
             <div class="flex items-start justify-between gap-6 mb-3">
               <div>
                 <p class="text-sm font-semibold text-zinc-100 mb-1">{m.settings_home_sections()}</p>
@@ -2386,6 +2405,21 @@ try {
     });
     refreshArrows();
   }
+
+  // #150: saves the whole spoiler_protection map on every change.
+  const spoilerSettings = document.getElementById('spoiler-settings');
+  spoilerSettings?.addEventListener('change', async () => {
+    const tok = (document.getElementById('app-data') as HTMLElement | null)?.dataset.token ?? '';
+    const value: Record<string, boolean> = {};
+    spoilerSettings.querySelectorAll<HTMLInputElement>('[data-spoiler-setting]').forEach((el) => {
+      value[el.dataset.spoilerSetting!] = el.checked;
+    });
+    await fetch('/api/proxy/auth/settings', {
+      method: 'PATCH',
+      headers: { 'Authorization': `Bearer ${tok}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ spoiler_protection: value }),
+    });
+  });
 
   const oneClickWatchedToggle = document.getElementById('one-click-watched-toggle') as HTMLInputElement | null;
   if (oneClickWatchedToggle) {

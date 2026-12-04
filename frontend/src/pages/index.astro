@@ -4,6 +4,7 @@ import MediaRow from "../components/MediaRow.astro";
 import MediaCard from "../components/MediaCard.astro";
 import EpisodeCard from "../components/EpisodeCard.astro";
 import ContinueWatchingCard from "../components/ContinueWatchingCard.astro";
+import { spoiler } from "../lib/spoilers";
 import CardActionBar from "../components/CardActionBar.astro";
 import { resolveHomeSections, type HomeSectionKey } from "../lib/homeSections";
 import { api, type ContinueWatchingItem, type MediaItem, tmdbImageUrl } from "../lib/api";
@@ -246,7 +247,7 @@ const discoverBackdropUrl = discoverPick?.backdrop_path
                 {hero.show_title ?? hero.title}
               </h3>
               {hero.show_title && (
-                <p class="text-sm sm:text-base text-zinc-300 font-medium truncate">{hero.title}</p>
+                <p class="text-sm sm:text-base text-zinc-300 font-medium truncate" data-spoiler={spoiler(false, "title")}>{hero.title}</p>
               )}
               {formatEpisodesLeft(hero.episodes_left, hero.remaining_runtime) && (
                 <p class="text-xs sm:text-sm text-zinc-400 font-medium mt-1.5 drop-shadow">

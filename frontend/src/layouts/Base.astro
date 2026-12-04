@@ -66,9 +66,11 @@ const navLink = (active: boolean) =>
 
 const bottomNavItem = (active: boolean) =>
   `flex flex-col items-center justify-center gap-1 flex-1 py-2 text-[10px] font-bold uppercase tracking-wider transition-colors active:bg-zinc-800/70 active:scale-95 ${active ? 'text-blue-400' : 'text-zinc-500'}`;
+// #150: one spoil-<kind> class per enabled spoiler setting.
+import { spoilerClasses } from "../lib/spoilers";
 ---
 <!doctype html>
-<html lang={getLocale()} class={blurExplicit ? "blur-explicit" : ""}>
+<html lang={getLocale()} class={[blurExplicit ? "blur-explicit" : "", spoilerClasses((Astro.locals.settings as any)?.spoiler_protection)].filter(Boolean).join(" ")}>
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
@@ -2899,6 +2901,17 @@ const bottomNavItem = (active: boolean) =>
 
     // Bust bfcache on every page so back/forward always shows fresh server state
     window.addEventListener('pageshow', (e) => { if (e.persisted) location.reload(); });
+
+    // #150: a blurred spoiler is revealed by clicking it (capture phase, so a
+    // spoiler inside a link reveals instead of navigating). Only kinds the
+    // user enabled are blurred, so only those swallow the click.
+    document.addEventListener('click', (e) => {
+      const el = (e.target as Element).closest<HTMLElement>('[data-spoiler]:not([data-spoiler-revealed])');
+      if (!el || !document.documentElement.classList.contains(`spoil-${el.dataset.spoiler}`)) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      el.setAttribute('data-spoiler-revealed', '');
+    }, true);
 
     // Reveal blurred adult posters on click (capture phase so it fires before <a> navigation).
     // Also reveals the backdrop on the same page, which cannot be clicked directly.

@@ -378,6 +378,28 @@ html.blur-explicit [data-adult-backdrop="true"] img {
   pointer-events: none;
 }
 
+/* ── Spoiler protection (#150) ──────────────────────────────────────────── */
+html.spoil-title [data-spoiler="title"]:not([data-spoiler-revealed]),
+html.spoil-overview [data-spoiler="overview"]:not([data-spoiler-revealed]),
+html.spoil-rating [data-spoiler="rating"]:not([data-spoiler-revealed]),
+html.spoil-runtime [data-spoiler="runtime"]:not([data-spoiler-revealed]),
+html.spoil-comments [data-spoiler="comments"]:not([data-spoiler-revealed]) {
+  filter: blur(6px);
+  cursor: pointer;
+  user-select: none;
+  transition: filter 0.2s ease;
+}
+html.spoil-comments [data-spoiler="comments"]:not([data-spoiler-revealed]) > * {
+  pointer-events: none;
+}
+html.spoil-image [data-spoiler="image"]:not([data-spoiler-revealed]) img {
+  filter: blur(20px);
+  transition: filter 0.2s ease;
+}
+html.spoil-image [data-spoiler="image"]:not([data-spoiler-revealed]) {
+  cursor: pointer;
+}
+
 /* ── Typography ─────────────────────────────────────────────────────────── */
 .page-title {
   @apply text-3xl font-bold text-zinc-100 tracking-tight;

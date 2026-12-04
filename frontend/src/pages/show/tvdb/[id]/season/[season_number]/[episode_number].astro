@@ -12,6 +12,7 @@ import TvdbAttribution from "../../../../../../components/TvdbAttribution.astro"
 import ManualScrobble from "../../../../../../components/ManualScrobble.astro";
 import VideoPlayer from "../../../../../../components/VideoPlayer.astro";
 import { api, type TvdbEpisodeDetail } from "../../../../../../lib/api";
+import { spoiler } from "../../../../../../lib/spoilers";
 export const prerender = false;
 
 const { id, season_number, episode_number } = Astro.params;
@@ -45,6 +46,8 @@ if (!episode && !error) {
 const show = episode?.show;
 const season = episode?.season;
 const thumbnail = episode?.image_url || show?.poster_path || null;
+// #150: spoiler-prone parts are marked until the episode is watched.
+const seen = !!episode?.watched;
 ---
 
 <Base title={episode ? m.page_title_pair({ parent: show?.title ?? "", child: episode.name ?? m.media_episode_number({ number: episode_number! }) }) : m.episode_details_title()}>
@@ -81,7 +84,7 @@ const thumbnail = episode?.image_url || show?.poster_path || null;
         <div class="flex flex-col md:flex-row gap-8 lg:gap-12 mb-16">
           <!-- Thumbnail -->
           <div class="w-full md:w-80 shrink-0">
-            <div class="aspect-video rounded-2xl overflow-hidden shadow-2xl border border-zinc-800 bg-zinc-900 ring-1 ring-white/10 relative">
+            <div class="aspect-video rounded-2xl overflow-hidden shadow-2xl border border-zinc-800 bg-zinc-900 ring-1 ring-white/10 relative" data-spoiler={spoiler(seen, "image")}>
               {thumbnail ? (
                 <button id="poster-zoom-btn" class="w-full h-full group/poster block cursor-zoom-in" aria-label={m.episode_enlarge_thumbnail()}>
                   <img
@@ -110,7 +113,7 @@ const thumbnail = episode?.image_url || show?.poster_path || null;
           <div class="flex-1 min-w-0 pt-2">
             <div class="flex flex-col md:flex-row md:items-start md:justify-between gap-4 mb-2">
               <div class="min-w-0">
-                <h1 class="text-3xl md:text-5xl font-black text-zinc-100 mb-2 tracking-tight leading-tight">
+                <h1 class="text-3xl md:text-5xl font-black text-zinc-100 mb-2 tracking-tight leading-tight" data-spoiler={spoiler(seen, "title")}>
                   {episode.name ?? m.media_episode_number({ number: episode_number! })}
                 </h1>
                 <div class="flex flex-wrap items-center gap-3">
@@ -164,7 +167,7 @@ const thumbnail = episode?.image_url || show?.poster_path || null;
                 </span>
               )}
               {episode.runtime && (
-                <span class="flex items-center gap-1.5 font-medium">
+                <span class="flex items-center gap-1.5 font-medium" data-spoiler={spoiler(seen, "runtime")}>
                   <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2.5" stroke="currentColor" class="w-4 h-4 text-zinc-500">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M12 6v6h4.5m4.5 0a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" />
                   </svg>
@@ -282,7 +285,7 @@ const thumbnail = episode?.image_url || show?.poster_path || null;
                   <span class="w-2 h-2 bg-blue-500 rounded-full"></span>
                   {m.common_overview()}
                 </h2>
-                <p class="text-zinc-300 leading-relaxed text-lg max-w-3xl font-medium opacity-90">
+                <p class="text-zinc-300 leading-relaxed text-lg max-w-3xl font-medium opacity-90" data-spoiler={spoiler(seen, "overview")}>
                   {episode.overview}
                 </p>
               </div>
@@ -292,6 +295,7 @@ const thumbnail = episode?.image_url || show?.poster_path || null;
         </div>
 
         <CommentsSection
+          spoiler={!seen}
           mediaType="series"
           tmdbId={episode.show_tmdb_id ?? episode.show.tmdb_id}
           tvdbId={Number(id)}
@@ -300,6 +304,7 @@ const thumbnail = episode?.image_url || show?.poster_path || null;
         />
 
         <TraktCommentsSection
+          spoiler={!seen}
           mediaType="show"
           tmdbId={episode.show_tmdb_id ?? episode.show.tmdb_id}
           tvdbId={Number(id)}
