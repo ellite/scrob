@@ -1445,6 +1445,8 @@
   "settings_hide_items_you_ve_already_watched": "Masque les éléments déjà vus de la rangée « Ajoutés récemment » sur l’accueil. Ils restent visibles dans la collection complète.",
   "settings_condense_history_by_show": "Regrouper l’historique par série",
   "settings_on_the_watch_history_page_collapse": "Sur la page Historique de visionnage, regroupe en une seule ligne les épisodes d’une même série regardés le même jour, au lieu de les lister un par un.",
+  "settings_one_click_watched": "Vu en un clic",
+  "settings_one_click_watched_hint": "Cliquer sur Vu pour un film ou un épisode pas encore vu le marque comme vu maintenant, sans ouvrir l'historique. Cliquez à nouveau pour voir les visionnages, ajouter un revisionnage ou choisir une autre date.",
   "settings_prompt_to_rate_after_watching": "Proposer de noter après le visionnage",
   "settings_when_something_finishes_playing_and_drops": "Lorsqu’une lecture se termine et disparaît de la barre « En cours de lecture » de l’accueil, affiche une fenêtre pour la noter rapidement. Ignoré pour tout ce que vous avez déjà noté.",
   "settings_duplicate_watch_window": "Fenêtre de détection des doublons",

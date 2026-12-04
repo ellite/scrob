@@ -1445,6 +1445,8 @@
   "settings_hide_items_you_ve_already_watched": "Oculta os itens que já viu da linha Adicionados recentemente na página inicial. Continuam a aparecer ao ver a coleção completa.",
   "settings_condense_history_by_show": "Condensar histórico por série",
   "settings_on_the_watch_history_page_collapse": "Na página Histórico de visualização, agrupa numa só linha os episódios da mesma série vistos no mesmo dia, em vez de listar cada um individualmente.",
+  "settings_one_click_watched": "Visto com um clique",
+  "settings_one_click_watched_hint": "Clicar em Visto num filme ou episódio que ainda não viu marca-o como visto agora, sem abrir o histórico. Clique novamente para ver as visualizações, registar um novo visionamento ou escolher outra data.",
   "settings_prompt_to_rate_after_watching": "Pedir classificação após ver",
   "settings_when_something_finishes_playing_and_drops": "Quando algo termina a reprodução e sai da barra A reproduzir na página inicial, mostra uma janela rápida para classificar com estrelas. Ignorado para tudo o que já classificou.",
   "settings_duplicate_watch_window": "Janela de visualizações duplicadas",

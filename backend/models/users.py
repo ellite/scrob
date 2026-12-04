@@ -203,6 +203,9 @@ class UserSettings(Base):
     # Collapse consecutive same-show episodes within a date on the History
     # page into one row instead of listing each individually (#391).
     condense_history_by_show : Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    # Watched button on an unwatched movie/episode logs a "Just now" play
+    # straight away instead of opening the watch history popup (#568).
+    one_click_watched : Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     # Web UI language (e.g. "fr"). Null means the default, English.
     # Distinct from profile.metadata_language, which only
     # localizes TMDB/TVDB titles and overviews. The frontend mirrors it into

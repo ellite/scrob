@@ -14,6 +14,8 @@ const { user, token } = Astro.locals;
 // Settings -> Display -> Rating source: anything but TMDB needs the client script.
 const ratingSource = (Astro.locals.settings as any)?.rating_source;
 const externalRatings = !!token && !!ratingSource && ratingSource !== "tmdb";
+// Settings -> Display -> One-click watched (#568).
+const oneClickWatched = (Astro.locals.settings as any)?.one_click_watched === true;
 // Brand marks for the per-play "watched via" indicator in the watch history modal (#477).
 const watchSourceMarks = Object.fromEntries(
   WATCH_SOURCES.map((k) => [k, { label: watchSourceLabel(k), icon: watchSourceIconHtml(k) }]),
@@ -549,7 +551,7 @@ const bottomNavItem = (active: boolean) =>
   </div>
 
   <!-- Watch history modal -->
-  <div id="watch-history-modal" data-source-marks={JSON.stringify(watchSourceMarks)} class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
+  <div id="watch-history-modal" data-source-marks={JSON.stringify(watchSourceMarks)} data-one-click-watched={oneClickWatched ? "true" : "false"} class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
     <div class="bg-zinc-900 border border-zinc-700 rounded-2xl shadow-2xl w-full max-w-sm mx-4 overflow-hidden">
       <div class="px-5 pt-5 pb-4 border-b border-zinc-800 flex items-center justify-between gap-3">
         <h3 id="watch-history-modal-title" class="text-base font-bold text-zinc-100">{m.watch_history_title()}</h3>
@@ -1989,6 +1991,55 @@ const bottomNavItem = (active: boolean) =>
       dateInput.max = toLocal(new Date());
     }
 
+    // The POST /history body for the item the watch history state points at.
+    function buildWatchBody(watchedAt: string | null): Record<string, unknown> {
+      const body: Record<string, unknown> = {
+        media_type: _watchHistoryMediaType,
+        completed: true,
+        watched_at: watchedAt,
+      };
+      if (_watchHistoryTmdbId) body.tmdb_id = Number(_watchHistoryTmdbId);
+      if (_watchHistoryMediaId) body.media_id = Number(_watchHistoryMediaId);
+      if (_watchHistoryMediaType === 'episode' && (_watchHistoryShowTmdbId || _watchHistoryShowTvdbId)) {
+        if (_watchHistoryShowTmdbId) body.series_tmdb_id = Number(_watchHistoryShowTmdbId);
+        if (_watchHistoryShowTvdbId) body.series_tvdb_id = Number(_watchHistoryShowTvdbId);
+        if (_watchHistorySeasonNumber) body.season_number = Number(_watchHistorySeasonNumber);
+        if (_watchHistoryEpisodeNumber) body.episode_number = Number(_watchHistoryEpisodeNumber);
+      }
+      return body;
+    }
+
+    function setWatchHistoryTarget(tmdbId: string, mediaType: string, showTmdbId: string, seasonNumber: string, episodeNumber: string, showTvdbId: string, mediaId: string, airDate: string) {
+      _watchHistoryBulkMode = null;
+      _watchHistoryTmdbId = tmdbId;
+      _watchHistoryMediaId = mediaId;
+      _watchHistoryMediaType = mediaType;
+      _watchHistoryShowTmdbId = showTmdbId;
+      _watchHistoryShowTvdbId = showTvdbId;
+      _watchHistorySeasonNumber = seasonNumber;
+      _watchHistoryEpisodeNumber = episodeNumber;
+      _watchHistoryAirDate = airDate;
+    }
+
+    // #568: with One-click watched on, an unwatched movie/episode is logged
+    // "just now" without the popup. Anything that needs a choice (a likely
+    // duplicate, an error) falls back to the popup so nothing is lost.
+    async function quickMarkWatched(btn: HTMLElement, tmdbId: string, mediaType: string, showTmdbId = '', seasonNumber = '', episodeNumber = '', showTvdbId = '', mediaId = '', airDate = '') {
+      setWatchHistoryTarget(tmdbId, mediaType, showTmdbId, seasonNumber, episodeNumber, showTvdbId, mediaId, airDate);
+      btn.setAttribute('aria-busy', 'true');
+      btn.classList.add('opacity-60', 'pointer-events-none');
+      try {
+        await apiFetch('/history', 'POST', buildWatchBody(toUTC(new Date())));
+        await loadWatchHistoryEvents();
+        syncSeasonWatchPctFromDOM(showTmdbId, seasonNumber);
+      } catch {
+        await openWatchHistoryModal(btn, tmdbId, mediaType, showTmdbId, seasonNumber, episodeNumber, showTvdbId, mediaId, airDate);
+      } finally {
+        btn.removeAttribute('aria-busy');
+        btn.classList.remove('opacity-60', 'pointer-events-none');
+      }
+    }
+
     async function openWatchHistoryModal(_btn: HTMLElement, tmdbId: string, mediaType: string, showTmdbId = '', seasonNumber = '', episodeNumber = '', showTvdbId = '', mediaId = '', airDate = '') {
       _watchHistoryBulkMode = null;
       _watchHistoryTmdbId = tmdbId;
@@ -2311,19 +2362,7 @@ const bottomNavItem = (active: boolean) =>
           return;
         }
 
-        const watchBody: Record<string, unknown> = {
-          media_type: _watchHistoryMediaType,
-          completed: true,
-          watched_at: watchedAt,
-        };
-        if (_watchHistoryTmdbId) watchBody.tmdb_id = Number(_watchHistoryTmdbId);
-        if (_watchHistoryMediaId) watchBody.media_id = Number(_watchHistoryMediaId);
-        if (_watchHistoryMediaType === 'episode' && (_watchHistoryShowTmdbId || _watchHistoryShowTvdbId)) {
-          if (_watchHistoryShowTmdbId) watchBody.series_tmdb_id = Number(_watchHistoryShowTmdbId);
-          if (_watchHistoryShowTvdbId) watchBody.series_tvdb_id = Number(_watchHistoryShowTvdbId);
-          if (_watchHistorySeasonNumber) watchBody.season_number = Number(_watchHistorySeasonNumber);
-          if (_watchHistoryEpisodeNumber) watchBody.episode_number = Number(_watchHistoryEpisodeNumber);
-        }
+        const watchBody = buildWatchBody(watchedAt);
 
         const submitWatch = async () => {
           await apiFetch('/history', 'POST', watchBody);
@@ -2337,6 +2376,8 @@ const bottomNavItem = (active: boolean) =>
 
         try {
           await submitWatch();
+          // #248: the play is logged and the list refreshed - nothing left to do here.
+          closeWatchHistoryModal();
         } catch (err) {
           // A 409 {detail: {error: "duplicate_watch", message, ...}} means this
           // looks like a duplicate of an existing watch within the configured
@@ -2360,6 +2401,7 @@ const bottomNavItem = (active: boolean) =>
                 watchBody.force = true;
                 await submitWatch();
                 forcedSuccess = true;
+                closeWatchHistoryModal();
               } catch (err2) {
                 alertFromError(err2, m.watch_mark_watched_failed());
               }
@@ -2407,7 +2449,9 @@ const bottomNavItem = (active: boolean) =>
         const seriesId = showTmdbId || tmdbId;
 
         if (mediaType === 'movie' || mediaType === 'episode') {
-          await openWatchHistoryModal(btn, tmdbId, mediaType, card.dataset.showTmdbId || '', card.dataset.season || '', card.dataset.episodeNumber || '', card.dataset.showTvdbId || '', mediaId, card.dataset.airDate || '');
+          const oneClick = document.getElementById('watch-history-modal')?.dataset.oneClickWatched === 'true';
+          const open = oneClick && !isWatched ? quickMarkWatched : openWatchHistoryModal;
+          await open(btn, tmdbId, mediaType, card.dataset.showTmdbId || '', card.dataset.season || '', card.dataset.episodeNumber || '', card.dataset.showTvdbId || '', mediaId, card.dataset.airDate || '');
           return;
         }
 

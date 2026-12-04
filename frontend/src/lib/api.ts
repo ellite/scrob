@@ -563,6 +563,7 @@ export interface UserSettings {
   rate_prompt_episodes: boolean;
   duplicate_watch_window_minutes: number | null;
   condense_history_by_show: boolean;
+  one_click_watched?: boolean;
   rating_source: 'tmdb' | 'imdb' | 'tomatometer' | 'popcornmeter' | 'metacritic' | 'letterboxd' | 'trakt';
   rating_show_tmdb: boolean;
   /** Order key, or null to inherit server_episode_order. */
