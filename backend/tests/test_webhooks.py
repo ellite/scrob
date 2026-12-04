@@ -3,7 +3,7 @@ import unittest
 from datetime import datetime
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 os.environ.setdefault("SECRET_KEY", "test-secret")
 os.environ.setdefault("DATABASE_URL", "postgresql+asyncpg://test:test@localhost/test")
@@ -2276,3 +2276,72 @@ class JellyfinEventUserFilterTests(unittest.TestCase):
         self.assertFalse(_jellyfin_event_for_other_user({"server_user_id": None}, SimpleNamespace(server_user_id="x")))
         self.assertFalse(_jellyfin_event_for_other_user({"server_user_id": "x"}, SimpleNamespace(server_user_id=None)))
         self.assertFalse(_jellyfin_event_for_other_user({"server_user_id": "x"}, None))
+
+
+class _EmptyDB:
+    """Every query finds nothing: the item is unknown to Scrob."""
+
+    async def execute(self, stmt):
+        res = MagicMock()
+        res.scalars.return_value.first.return_value = None
+        res.scalar_one_or_none.return_value = None
+        return res
+
+
+class IgnoreUnmatchedWebhookTests(IsolatedAsyncioTestCase):
+    """#551, #252: a connection set to ignore unmatched items drops a title
+    with no TMDB match instead of creating an unmatched stub for it."""
+
+    def _movie(self, **extra):
+        return {
+            "media_type": "movie", "tmdb_id": None, "title": "Family Vacation 2024", "year": 2024,
+            "season_number": None, "episode_number": None, "jellyfin_id": "home-1",
+            "plex_rating_key": None, "grandparent_tmdb_id": None, "series_tmdb_id": None,
+            **extra,
+        }
+
+    async def _jellyfin(self, data):
+        created = SimpleNamespace(id=1, media_type=MediaType.movie)
+        with patch("routers.webhooks.tmdb.search_movies", AsyncMock(return_value={"results": []})), \
+             patch("routers.webhooks.create_media_safely", AsyncMock(return_value=(created, True))) as create, \
+             patch("routers.webhooks.enrich_media", AsyncMock()):
+            result = await find_or_create_media_jellyfin(data, _EmptyDB(), api_key="k")
+        return result, create
+
+    async def _plex(self, data):
+        created = SimpleNamespace(id=1, media_type=MediaType.movie)
+        with patch("routers.webhooks.tmdb.search_movies", AsyncMock(return_value={"results": []})), \
+             patch("routers.webhooks._translate_plex_tvdb_episode_position", AsyncMock()), \
+             patch("routers.webhooks.create_media_safely", AsyncMock(return_value=(created, True))) as create, \
+             patch("routers.webhooks.enrich_media", AsyncMock()):
+            result = await find_or_create_media_plex(data, _EmptyDB(), api_key="k")
+        return result, create
+
+    async def test_jellyfin_unmatched_item_is_dropped_when_ignored(self):
+        data = self._movie(skip_unmatched=True)
+        result, create = await self._jellyfin(data)
+        self.assertIsNone(result)
+        create.assert_not_awaited()
+        self.assertEqual(
+            webhooks._unidentified_response(data)["reason"], "unmatched item ignored (connection setting)",
+        )
+
+    async def test_jellyfin_unmatched_item_is_still_stubbed_by_default(self):
+        result, create = await self._jellyfin(self._movie())
+        self.assertIsNotNone(result)
+        create.assert_awaited_once()
+
+    async def test_jellyfin_matched_item_is_kept_when_ignoring(self):
+        result, create = await self._jellyfin(self._movie(tmdb_id="603", skip_unmatched=True))
+        self.assertIsNotNone(result)
+        create.assert_awaited_once()
+
+    async def test_plex_unmatched_item_is_dropped_when_ignored(self):
+        result, create = await self._plex(self._movie(skip_unmatched=True))
+        self.assertIsNone(result)
+        create.assert_not_awaited()
+
+    async def test_plex_unmatched_item_is_still_stubbed_by_default(self):
+        result, create = await self._plex(self._movie())
+        self.assertIsNotNone(result)
+        create.assert_awaited_once()

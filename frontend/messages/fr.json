@@ -1835,6 +1835,8 @@
   "conn_scrob_bingebase": "Scrob → Bingebase",
   "conn_watched_status": "État de visionnage",
   "conn_sync_watched_hint": "S'applique aussi au scrobbling en direct par webhook : désactivé, les éléments terminés sur ce serveur ne sont pas marqués comme vus dans Scrob, même via le webhook.",
+  "conn_ignore_unmatched": "Ignorer les éléments non identifiés",
+  "conn_ignore_unmatched_hint": "Ignore les éléments sans correspondance TMDB ou TVDB (vidéos personnelles, contenu personnalisé) au lieu de les enregistrer et de les signaler comme avertissements.",
   "conn_push_all_history": "Envoyer tout l’historique",
   "conn_media_managers": "Gestionnaires de médias",
   "conn_let_me_customize_root_folder_quality": "Me laisser personnaliser le dossier racine, le profil de qualité et les tags lors de l’ajout",

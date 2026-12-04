@@ -731,6 +731,7 @@ async def create_connection(
         sync_watched=body.sync_watched,
         sync_ratings=body.sync_ratings if not cloud_media_provider else False,
         sync_playback=body.sync_playback,
+        ignore_unmatched=body.ignore_unmatched,
         push_watched=body.push_watched,
         push_collection=body.push_collection if cloud_media_provider else False,
         # Plex takes resume points too (core/plex_progress.py).
@@ -908,6 +909,7 @@ async def create_scrobble_connection(
         sync_collection=body.sync_collection,
         sync_watched=body.sync_watched,
         sync_playback=body.sync_playback,
+        ignore_unmatched=body.ignore_unmatched,
     )
     db.add(conn)
     await db.commit()

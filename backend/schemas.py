@@ -333,6 +333,7 @@ class MediaServerConnectionBase(BaseModel):
     sync_watched: bool = True
     sync_ratings: bool = True
     sync_playback: bool = True
+    ignore_unmatched: bool = False
     push_watched: bool = False
     push_collection: bool = False
     push_playback: bool = False
@@ -364,6 +365,7 @@ class MediaServerConnectionUpdate(BaseModel):
     sync_watched: Optional[bool] = None
     sync_ratings: Optional[bool] = None
     sync_playback: Optional[bool] = None
+    ignore_unmatched: Optional[bool] = None
     push_watched: Optional[bool] = None
     push_collection: Optional[bool] = None
     push_playback: Optional[bool] = None
@@ -385,6 +387,13 @@ class MediaServerConnectionResponse(MediaServerConnectionBase):
     created_at: datetime
     scrobble_percent: int = 90
 
+    @field_validator("ignore_unmatched", mode="before")
+    @classmethod
+    def _unset_ignore_unmatched(cls, v):
+        # A connection built in memory and never flushed has no column
+        # default applied yet.
+        return bool(v)
+
     @model_validator(mode="after")
     def redact_cloud_credentials(self):
         if self.type in ("stremio", "arvio"):
@@ -401,12 +410,14 @@ class ScrobbleConnectionCreate(BaseModel):
     sync_collection: bool = True
     sync_watched: bool = True
     sync_playback: bool = True
+    ignore_unmatched: bool = False
 
 
 class ScrobbleConnectionUpdate(BaseModel):
     sync_collection: Optional[bool] = None
     sync_watched: Optional[bool] = None
     sync_playback: Optional[bool] = None
+    ignore_unmatched: Optional[bool] = None
     scrobble_percent: Optional[int] = Field(default=None, ge=1, le=100)
 
 

@@ -584,6 +584,7 @@ export interface MediaServerConnection {
   sync_watched: boolean;
   sync_ratings: boolean;
   sync_playback: boolean;
+  ignore_unmatched?: boolean;
   push_watched: boolean;
   push_collection: boolean;
   push_playback: boolean;
@@ -606,6 +607,7 @@ export interface MediaServerConnectionCreate {
   sync_watched?: boolean;
   sync_ratings?: boolean;
   sync_playback?: boolean;
+  ignore_unmatched?: boolean;
   push_watched?: boolean;
   push_collection?: boolean;
   push_playback?: boolean;
@@ -662,6 +664,7 @@ export interface ScrobbleConnection {
   sync_collection: boolean;
   sync_watched: boolean;
   sync_playback: boolean;
+  ignore_unmatched?: boolean;
   created_at: string;
 }
 
@@ -673,9 +676,10 @@ export interface ScrobbleConnectionCreate {
   sync_collection?: boolean;
   sync_watched?: boolean;
   sync_playback?: boolean;
+  ignore_unmatched?: boolean;
 }
 
-export type ScrobbleConnectionUpdate = Pick<ScrobbleConnectionCreate, "sync_collection" | "sync_watched" | "sync_playback">;
+export type ScrobbleConnectionUpdate = Pick<ScrobbleConnectionCreate, "sync_collection" | "sync_watched" | "sync_playback" | "ignore_unmatched">;
 
 export interface ServiceStatus {
   configured: boolean;

@@ -215,6 +215,15 @@ const sonarrConfigured   = !!(settings.sonarr_url && settings.sonarr_token);
                         {(conn.type === "jellyfin" || conn.type === "emby" || conn.type === "plex") && (
                           <p class="text-xs text-zinc-500">{m.conn_sync_watched_hint()}</p>
                         )}
+                        {(conn.type === "jellyfin" || conn.type === "emby" || conn.type === "plex") && (
+                          <label class="flex items-start gap-3 cursor-pointer group">
+                            <input type="checkbox" class="conn-pref-checkbox w-4 h-4 mt-0.5 rounded cursor-pointer" data-conn-id={conn.id} data-pref="ignore_unmatched" checked={!!conn.ignore_unmatched} />
+                            <span class="text-sm text-zinc-300 group-hover:text-zinc-100 transition-colors">
+                              {m.conn_ignore_unmatched()}
+                              <span class="block text-xs text-zinc-500">{m.conn_ignore_unmatched_hint()}</span>
+                            </span>
+                          </label>
+                        )}
                         <div class="flex items-center gap-3">
                           <button type="button" data-action="sync_connection" data-conn-id={conn.id} data-conn-type={conn.type} data-conn-name={conn.name}
                             disabled={!hasTmdbKey}
@@ -586,6 +595,7 @@ const sonarrConfigured   = !!(settings.sonarr_url && settings.sonarr_token);
                           { key: "sync_collection", label: m.conn_add_to_collection() },
                           { key: "sync_watched",    label: m.conn_watch_history() },
                           { key: "sync_playback",   label: m.section_continue_watching() },
+                          { key: "ignore_unmatched", label: m.conn_ignore_unmatched() },
                         ].map(({ key, label }) => (
                           <label class="flex items-center gap-3 cursor-pointer group">
                             <input type="checkbox" class="scrobble-pref-checkbox w-4 h-4 rounded cursor-pointer" data-conn-id={conn.id} data-pref={key} checked={!!conn[key as keyof typeof conn]} />
