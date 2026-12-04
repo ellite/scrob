@@ -2505,6 +2505,37 @@ class ShowWatchRequest(BaseModel):
     watched_at: datetime | None = None  # omitted = now; explicit null = unknown date
 
 
+async def _existing_episode_after_conflict(db: AsyncSession, media: Media) -> Media | None:
+    """The row an episode INSERT collided with, matched only on ids the new
+    row actually has. Never compares against a missing id: `tvdb_id == None`
+    is `tvdb_id IS NULL` in SQL and finds an unrelated show's episode."""
+    conditions = []
+    if media.tmdb_id is not None:
+        conditions.append(Media.tmdb_id == media.tmdb_id)
+    if media.tvdb_id is not None:
+        conditions.append(Media.tvdb_id == media.tvdb_id)
+    for condition in conditions:
+        found = (await db.execute(
+            select(Media)
+            .where(condition, Media.media_type == MediaType.episode)
+            .order_by(Media.id)
+        )).scalars().first()
+        if found:
+            return found
+    if media.show_id is not None and media.season_number is not None and media.episode_number is not None:
+        return (await db.execute(
+            select(Media)
+            .where(
+                Media.media_type == MediaType.episode,
+                Media.show_id == media.show_id,
+                Media.season_number == media.season_number,
+                Media.episode_number == media.episode_number,
+            )
+            .order_by(Media.id)
+        )).scalars().first()
+    return None
+
+
 @router.post("", response_model=dict)
 async def mark_as_watched(
     event_in: schemas.WatchEventCreate,
@@ -2661,24 +2692,22 @@ async def mark_as_watched(
                         episode_number=event_in.episode_number,
                         show_id=show.id,
                     )
+                    # Enriched before the INSERT, like the other TVDB paths:
+                    # that sets the NOT NULL title (with a fallback for an
+                    # unnamed episode) and the ids the conflict lookup needs.
+                    # Inserting first failed on the missing title every time,
+                    # and the recovery below then matched `tvdb_id IS NULL`,
+                    # crediting the watch to some other show's episode.
+                    await enrich_episode_from_tvdb(media, tvdb_ep)
                     # Flushed inside a savepoint so a conflict with a
                     # concurrently-created row for this exact episode is caught
                     # right here instead of poisoning the whole transaction.
-                    resolved_tvdb_id = None
                     try:
                         async with db.begin_nested():
                             db.add(media)
                             await db.flush()
-                            await enrich_episode_from_tvdb(media, tvdb_ep)
-                            resolved_tvdb_id = media.tvdb_id
-                            await db.flush()
                     except IntegrityError:
-                        existing_result = await db.execute(
-                            select(Media)
-                            .where(Media.tvdb_id == resolved_tvdb_id, Media.media_type == MediaType.episode)
-                            .order_by(Media.id)
-                        )
-                        existing = existing_result.scalars().first()
+                        existing = await _existing_episode_after_conflict(db, media)
                         if not existing:
                             raise
                         media = existing
