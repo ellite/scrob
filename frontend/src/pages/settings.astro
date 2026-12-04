@@ -385,7 +385,7 @@ try {
           <div class="p-4 bg-zinc-900/60 rounded-xl border border-zinc-800">
             <p class="text-sm font-semibold text-zinc-100 mb-1">{m.settings_spoilers()}</p>
             <p class="text-xs text-zinc-400 mb-3">{m.settings_spoilers_hint()}</p>
-            <div id="spoiler-settings" class="grid grid-cols-2 sm:grid-cols-3 gap-2">
+            <div id="spoiler-settings" class="divide-y divide-zinc-800/60 border border-zinc-800 rounded-lg overflow-hidden">
               {([
                 ["titles", m.settings_spoilers_titles()],
                 ["overviews", m.settings_spoilers_overviews()],
@@ -394,9 +394,12 @@ try {
                 ["runtime", m.settings_spoilers_runtime()],
                 ["comments", m.settings_spoilers_comments()],
               ] as const).map(([key, label]) => (
-                <label class="flex items-center gap-2 text-sm text-zinc-200 cursor-pointer">
-                  <input type="checkbox" class="w-4 h-4 rounded cursor-pointer" data-spoiler-setting={key} checked={(settings as any).spoiler_protection?.[key] === true} />
-                  {label}
+                <label class="flex items-center justify-between gap-4 px-3 py-2 bg-zinc-950/40 cursor-pointer">
+                  <span class="text-sm text-zinc-200">{label}</span>
+                  <span class="relative inline-flex items-center shrink-0">
+                    <input type="checkbox" class="sr-only peer" data-spoiler-setting={key} checked={(settings as any).spoiler_protection?.[key] === true} />
+                    <div class="w-11 h-6 bg-zinc-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-500"></div>
+                  </span>
                 </label>
               ))}
             </div>
@@ -412,7 +415,10 @@ try {
             <ul id="home-sections-list" class="divide-y divide-zinc-800/60 border border-zinc-800 rounded-lg overflow-hidden">
               {resolveHomeSections(settings.home_sections).map((section) => (
                 <li class="flex items-center gap-3 px-3 py-2 bg-zinc-950/40" data-home-section={section.key}>
-                  <input type="checkbox" class="home-section-visible w-4 h-4 rounded cursor-pointer" checked={section.visible} aria-label={homeSectionLabel(section.key)} />
+                  <label class="relative inline-flex items-center shrink-0 cursor-pointer">
+                    <input type="checkbox" class="home-section-visible sr-only peer" checked={section.visible} aria-label={homeSectionLabel(section.key)} />
+                    <div class="w-11 h-6 bg-zinc-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-500"></div>
+                  </label>
                   <span class="flex-1 text-sm text-zinc-200">{homeSectionLabel(section.key)}</span>
                   <button type="button" class="home-section-up p-1.5 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 disabled:opacity-30 disabled:pointer-events-none cursor-pointer transition-colors" aria-label={m.settings_move_up()}>
                     <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" class="w-4 h-4"><path stroke-linecap="round" stroke-linejoin="round" d="M4.5 15.75l7.5-7.5 7.5 7.5" /></svg>
