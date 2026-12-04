@@ -4023,6 +4023,22 @@ async def _reconcile_plex_watchlist(user_id: int, connection_id: int, tmdb_api_k
                 await db.rollback()
 
 
+async def _plex_token_is_scoped_users(db: AsyncSession, conn: MediaServerConnection) -> bool:
+    """Whether conn.token belongs to the Plex user named in conn.server_username,
+    so the token's own watched flags can be trusted for that user (#531).
+    Any doubt (plex.tv unreachable, unknown account) answers False, which keeps
+    the account-scoped play-history path as the only watched source."""
+    from routers.auth import _get_plex_client_identifier
+
+    try:
+        client_id = await _get_plex_client_identifier(db)
+        account = await plex.get_account(client_id, conn.token)
+    except Exception as exc:
+        logger.warning("Could not identify the owner of Plex connection %s's token: %s", conn.id, exc)
+        return False
+    return plex.account_matches_username(account, conn.server_username)
+
+
 async def _run_plex_sync(user_id: int, job_id: int, movie_limit: int, show_limit: int, connection_id: int | None = None):
     print(f"Starting Plex sync for user {user_id}, job {job_id}")
     async_session = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
@@ -4077,7 +4093,15 @@ async def _run_plex_sync(user_id: int, job_id: int, movie_limit: int, show_limit
             # filtering), so it stays the sole source of truth whenever server_username
             # is set - this only affects the redundant bulk pass, not sync_watched
             # itself, which still gates the (correct) backfill call further down.
-            plex_watched_state_is_reliable = conn.sync_watched and not conn.server_username
+            #
+            # That only matters when the token belongs to someone else, though.
+            # When it is the scoped user's own token, the bulk data is theirs, and
+            # it is the only place a title marked watched by hand in Plex shows up:
+            # marking played creates no entry in the play history (#531).
+            plex_watched_state_is_reliable = conn.sync_watched and (
+                not conn.server_username
+                or await _plex_token_is_scoped_users(db, conn)
+            )
 
             print(f"  Fetching Plex libraries...")
             libraries = await plex.get_libraries(p_url, p_token)
