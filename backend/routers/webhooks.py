@@ -35,6 +35,7 @@ from core.episode_order import (
     get_mapping_by_tvdb_position,
     normalize_order_key,
     reconcile_divergent_episode_media,
+    refresh_episode_orders_for_show,
 )
 from core.rewatch import record_rewatch_progress, get_active_rewatch
 from core.watch_dedup import DEFAULT_DEDUP_WINDOW_MINUTES, dedup_window_from_settings, find_duplicate_watch_event
@@ -1071,10 +1072,24 @@ async def _resolve_tvdb_episode_to_tmdb_position(
             return mapping.tmdb_season_number, mapping.tmdb_episode_number
 
         new_mappings = await ensure_episode_order_mapping_for_season(
-            db, show, season_number, tmdb_api_key, tvdb_api_key
+            db, show, season_number, tmdb_api_key, tvdb_api_key, episode_number=episode_number,
         )
         if not new_mappings:
             return None
+
+        # The stored positions of the show's TVDB orders were built from the
+        # smaller mapping; without this the show page keeps ending before
+        # the episode just mapped (#598). Rebuilt from the mapping alone, so
+        # this is cheap and never recomputes it.
+        try:
+            await refresh_episode_orders_for_show(
+                db, show, tmdb_api_key, tvdb_api_key, force_mapping=False,
+            )
+        except Exception:
+            import logging
+            logging.getLogger(__name__).exception(
+                "Could not rebuild episode orders for show=%s", show.id
+            )
 
         # A show's next scrobble after this resolves the mapping is exactly
         # when a previously-mistracked episode (recorded under the old raw-

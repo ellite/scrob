@@ -618,6 +618,42 @@ class EnsureEpisodeOrderMappingForSeasonTests(unittest.IsolatedAsyncioTestCase):
         db.add_all.assert_called_once()
         db.begin_nested.assert_called_once()
 
+    async def test_new_episode_in_a_partly_mapped_season_is_still_mapped(self) -> None:
+        # #598: TVDB season 3 already has episode 0 mapped from when the show
+        # was younger; a webhook now reports 3x1, a newly aired episode.
+        existing = SimpleNamespace(
+            tmdb_season_number=1, tmdb_episode_number=9, tvdb_season_number=3,
+            tvdb_episode_number=0, tvdb_id=650,
+        )
+        db = self._db([existing])
+        ctx, _ = self._one_matchable_episode()
+        with ctx[0], ctx[1], ctx[2], ctx[3], ctx[4]:
+            without_episode = await ensure_episode_order_mapping_for_season(
+                db, self._show(), 3, "tmdb-key", "tvdb-key"
+            )
+            with_episode = await ensure_episode_order_mapping_for_season(
+                db, self._show(), 3, "tmdb-key", "tvdb-key", episode_number=1
+            )
+        self.assertEqual(without_episode, [])
+        self.assertEqual(len(with_episode), 1)
+        self.assertEqual(
+            (with_episode[0].tvdb_season_number, with_episode[0].tvdb_episode_number), (3, 1)
+        )
+
+    async def test_already_mapped_episode_returns_empty(self) -> None:
+        existing = SimpleNamespace(
+            tmdb_season_number=2, tmdb_episode_number=1, tvdb_season_number=3,
+            tvdb_episode_number=1, tvdb_id=700,
+        )
+        db = self._db([existing])
+        ctx, get_show = self._one_matchable_episode()
+        with ctx[0], ctx[1], ctx[2], ctx[3], ctx[4]:
+            result = await ensure_episode_order_mapping_for_season(
+                db, self._show(), 3, "tmdb-key", "tvdb-key", episode_number=1
+            )
+        self.assertEqual(result, [])
+        get_show.assert_not_awaited()
+
     async def test_fetch_failure_returns_empty_instead_of_raising(self) -> None:
         db = AsyncMock()
         db.execute.return_value = _EmptyResult()

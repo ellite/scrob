@@ -404,11 +404,17 @@ async def build_order_positions(
     tmdb_api_key: str | None = None,
     tvdb_api_key: str | None = None,
     force: bool = False,
+    rebuild_positions: bool = False,
     on_progress: Callable[[int, int], Awaitable[None]] | None = None,
 ) -> dict:
     """(Re)build `show_episode_positions` for one show+order. Delete + reinsert.
     Aired order is a no-op (identity). Raises ValueError if the ordering can't
-    be resolved."""
+    be resolved.
+
+    force recomputes everything from fresh provider data, including the
+    TMDB<->TVDB mapping. rebuild_positions only ignores the stored positions
+    and rebuilds them from the current mapping, which is cheap: use it after
+    the mapping has grown (#598)."""
     key = normalize_order_key(order_key)
     if is_aired_order(key):
         return {"order_key": ORDER_AIRED, "positions": 0}
@@ -419,7 +425,7 @@ async def build_order_positions(
             ShowEpisodePosition.order_key == key,
         ).limit(1)
     )).first()
-    if existing and not force:
+    if existing and not (force or rebuild_positions):
         count = (await db.execute(
             select(func.count(ShowEpisodePosition.id)).where(
                 ShowEpisodePosition.series_tmdb_id == series_tmdb_id,
@@ -478,6 +484,81 @@ async def build_order_positions(
     db.add_all(rows)
     await db.flush()
     return {"order_key": key, "positions": len(rows)}
+
+
+async def refresh_episode_orders_for_show(
+    db: AsyncSession,
+    show: ShowModel,
+    tmdb_api_key: str | None,
+    tvdb_api_key: str | None,
+    *,
+    force_mapping: bool,
+) -> dict:
+    """Bring a show's non-aired episode orders up to date with its episode list.
+
+    The TMDB<->TVDB mapping and each order's positions are built once and then
+    served from the database, so for a show that is still airing they stop at
+    whatever episode was current when they were built. A later episode then
+    has no TMDB position: its scrobble lands on a separate TVDB-numbered row,
+    and the show page's TVDB orders end early (#598).
+
+    force_mapping first maps any episode the mapping lacks, from fresh
+    provider data (the user's Refresh action). Without it only the positions
+    are rebuilt from the mapping as it stands, which is cheap. Either way, episodes tracked under
+    TVDB numbering are merged into their TMDB rows afterwards. Each step runs
+    in its own savepoint and a failure is logged, not raised: this is an
+    add-on to a refresh, never a reason to fail it.
+    """
+    series_tmdb_id = show.tmdb_id
+    summary: dict = {"mapping": None, "orders": {}}
+    if not series_tmdb_id:
+        return summary
+
+    order_keys = list((await db.execute(
+        select(ShowEpisodePosition.order_key)
+        .where(ShowEpisodePosition.series_tmdb_id == series_tmdb_id)
+        .distinct()
+    )).scalars().all())
+    has_mapping = (await db.execute(
+        select(EpisodeOrderMapping.id)
+        .where(EpisodeOrderMapping.series_tmdb_id == series_tmdb_id)
+        .limit(1)
+    )).first() is not None
+    tvdb_in_use = has_mapping or any(k.startswith("tvdb:") for k in order_keys)
+    can_map = bool(tmdb_api_key and tvdb_api_key)
+
+    if force_mapping and tvdb_in_use and can_map and show.tvdb_id:
+        try:
+            async with db.begin_nested():
+                added = await extend_episode_order_mapping(db, show, tmdb_api_key, tvdb_api_key)
+            summary["mapping"] = {"added": len(added)}
+        except Exception:
+            logger.exception("Could not extend the TVDB episode mapping for show tmdb_id=%s", series_tmdb_id)
+
+    for key in order_keys:
+        if key.startswith("tvdb:") and not can_map:
+            continue
+        if key.startswith("tmdb:group:") and not tmdb_api_key:
+            continue
+        try:
+            async with db.begin_nested():
+                result = await build_order_positions(
+                    db, series_tmdb_id, key, show=show,
+                    tmdb_api_key=tmdb_api_key, tvdb_api_key=tvdb_api_key,
+                    rebuild_positions=True,
+                )
+            summary["orders"][key] = result.get("positions")
+        except Exception:
+            logger.exception("Could not rebuild episode order %s for show tmdb_id=%s", key, series_tmdb_id)
+
+    if tvdb_in_use and show.tvdb_id:
+        try:
+            async with db.begin_nested():
+                await reconcile_divergent_episode_media(db, show)
+        except Exception:
+            logger.exception("Could not merge TVDB-numbered episodes for show tmdb_id=%s", series_tmdb_id)
+
+    return summary
 
 
 async def get_episode_order(
@@ -1036,6 +1117,7 @@ async def ensure_episode_order_mapping_for_season(
     season_number: int,
     tmdb_api_key: str | None,
     tvdb_api_key: str | None,
+    episode_number: int | None = None,
 ) -> list[EpisodeOrderMapping]:
     """Incremental, additive counterpart to ensure_episode_order_mapping - for
     on-demand resolution during webhook ingest (#162), where a full
@@ -1060,6 +1142,10 @@ async def ensure_episode_order_mapping_for_season(
     on the lock instead would park this request, DB connection and all, for
     as long as the computation takes, which is the pool exhaustion this
     guards against.
+
+    episode_number names the TVDB episode the caller could not resolve. With
+    it, a season that is already partly mapped is still searched: on a show
+    that is still airing, that is how a new episode gets its mapping (#598).
     """
     if not show.tvdb_id or not tmdb_api_key or not tvdb_api_key:
         return []
@@ -1072,7 +1158,7 @@ async def ensure_episode_order_mapping_for_season(
         return []
     async with lock:
         return await _ensure_episode_order_mapping_for_season_locked(
-            db, show, season_number, tmdb_api_key, tvdb_api_key
+            db, show, season_number, tmdb_api_key, tvdb_api_key, episode_number
         )
 
 
@@ -1082,6 +1168,7 @@ async def _ensure_episode_order_mapping_for_season_locked(
     season_number: int,
     tmdb_api_key: str,
     tvdb_api_key: str,
+    episode_number: int | None = None,
 ) -> list[EpisodeOrderMapping]:
     existing_result = await db.execute(
         select(EpisodeOrderMapping).where(
@@ -1089,14 +1176,18 @@ async def _ensure_episode_order_mapping_for_season_locked(
         )
     )
     existing = list(existing_result.scalars().all())
-    already_mapped_tmdb = {(m.tmdb_season_number, m.tmdb_episode_number) for m in existing}
-    already_used_tvdb_ids = {m.tvdb_id for m in existing}
 
-    if any(m.tvdb_season_number == season_number for m in existing):
-        # Already have at least one mapping touching this TVDB season from a
-        # prior call - the caller re-checks its specific position after this
-        # returns, so there's nothing more to do unless the show's episode
-        # count grew (a genuinely new episode), which force-refresh handles.
+    season_touched = any(m.tvdb_season_number == season_number for m in existing)
+    episode_mapped = episode_number is not None and any(
+        m.tvdb_season_number == season_number and m.tvdb_episode_number == episode_number
+        for m in existing
+    )
+    if episode_mapped or (season_touched and episode_number is None):
+        # Already have a mapping for this position (or, when the caller named
+        # no episode, at least one touching this TVDB season) - the caller
+        # re-checks its specific position after this returns. An unmapped
+        # episode in a partly mapped season is a newly aired one (#598) and
+        # carries on below: only TMDB episodes without a row are matched.
         return []
 
     # From here on this is a real attempt, however it ends - remember it so
@@ -1105,10 +1196,46 @@ async def _ensure_episode_order_mapping_for_season_locked(
     # a webhook for another, still-unmapped season must still get its turn.
     _season_mapping_attempts[show.tmdb_id] = time.monotonic() + _SEASON_MAPPING_ATTEMPT_TTL
 
+    return await _add_missing_mappings(
+        db, show, tmdb_api_key, tvdb_api_key, existing, tmdb.DEFAULT_CACHE_TTL
+    )
+
+
+async def extend_episode_order_mapping(
+    db: AsyncSession,
+    show,
+    tmdb_api_key: str,
+    tvdb_api_key: str,
+    *,
+    cache_ttl: float | None = None,
+) -> list[EpisodeOrderMapping]:
+    """Map the TMDB episodes that have no mapping row yet, keeping every
+    existing row. This is what a show that is still airing needs (#598), and
+    unlike ensure_episode_order_mapping(force=True) it only looks up the new
+    episodes, not all of them. Fresh provider data by default."""
+    if not show.tvdb_id or not show.tmdb_id:
+        return []
+    existing = list((await db.execute(
+        select(EpisodeOrderMapping).where(EpisodeOrderMapping.series_tmdb_id == show.tmdb_id)
+    )).scalars().all())
+    return await _add_missing_mappings(db, show, tmdb_api_key, tvdb_api_key, existing, cache_ttl)
+
+
+async def _add_missing_mappings(
+    db: AsyncSession,
+    show,
+    tmdb_api_key: str,
+    tvdb_api_key: str,
+    existing: list[EpisodeOrderMapping],
+    cache_ttl: float | None,
+) -> list[EpisodeOrderMapping]:
+    already_mapped_tmdb = {(m.tmdb_season_number, m.tmdb_episode_number) for m in existing}
+    already_used_tvdb_ids = {m.tvdb_id for m in existing}
+
     try:
-        show_data = await tmdb.get_show(show.tmdb_id, api_key=tmdb_api_key, cache_ttl=tmdb.DEFAULT_CACHE_TTL)
+        show_data = await tmdb.get_show(show.tmdb_id, api_key=tmdb_api_key, cache_ttl=cache_ttl)
         tmdb_episodes, tvdb_episodes = await _fetch_show_episodes(
-            show.tmdb_id, show.tvdb_id, show_data, tmdb_api_key, tvdb_api_key, tmdb.DEFAULT_CACHE_TTL
+            show.tmdb_id, show.tvdb_id, show_data, tmdb_api_key, tvdb_api_key, cache_ttl
         )
     except Exception:
         return []
