@@ -32,6 +32,7 @@ from models.base import MediaType
 from models.calendar_cache import UserCalendarCache
 from models.collection import Collection
 from models.events import WatchEvent
+from models.lists import List as ListModel, ListItem
 from models.media import Media
 from models.show import Show
 from models.users import User, UserSettings
@@ -43,7 +44,7 @@ CALENDAR_TTL = timedelta(hours=24)
 # How long a calendar computed with failed provider calls is trusted.
 INCOMPLETE_RETRY = timedelta(minutes=5)
 INCOMPLETE_MIN_RATIO = 0.05
-CALENDAR_SCHEMA = 8
+CALENDAR_SCHEMA = 9
 # The cached payload always covers the longest horizon a user can pick (#467);
 # GET /calendar trims it down to the requested number of days.
 CALENDAR_WINDOW_DAYS = 90
@@ -64,6 +65,57 @@ def _server_today() -> date:
     except (ZoneInfoNotFoundError, KeyError):
         tz = ZoneInfo("UTC")
     return datetime.now(tz).date()
+
+
+async def _watchlisted_series(db: AsyncSession, user_id: int) -> list[Media]:
+    """Whole shows on the user's native watchlist (#396). Season items count
+    as their show: a season on the watchlist is still a show worth seeing
+    premieres for."""
+    return list((await db.execute(
+        select(Media)
+        .join(ListItem, ListItem.media_id == Media.id)
+        .join(ListModel, ListModel.id == ListItem.list_id)
+        .where(
+            ListModel.user_id == user_id,
+            ListModel.is_watchlist == True,  # noqa: E712
+            Media.media_type == MediaType.series,
+            or_(Media.tmdb_id.isnot(None), Media.tvdb_id.isnot(None)),
+        )
+        .distinct()
+    )).scalars().all())
+
+
+async def _watchlist_key(db: AsyncSession, user_id: int) -> list[int]:
+    """The watchlisted shows a cached calendar was built from, so a payload
+    computed before a show was added or removed is recomputed rather than
+    served for up to a day."""
+    rows = (await db.execute(
+        select(Media.id)
+        .join(ListItem, ListItem.media_id == Media.id)
+        .join(ListModel, ListModel.id == ListItem.list_id)
+        .where(
+            ListModel.user_id == user_id,
+            ListModel.is_watchlist == True,  # noqa: E712
+            Media.media_type == MediaType.series,
+        )
+        .distinct()
+    )).scalars().all()
+    return sorted(rows)
+
+
+class _WatchlistShow:
+    """Stand-in for a Show row when a watchlisted show has never been synced,
+    watched or opened, so no Show exists yet. Carries just what the calendar
+    fetch reads. id is None: nothing local can be collected or watched."""
+
+    def __init__(self, media: Media):
+        self.id = None
+        self.tmdb_id = media.tmdb_id
+        self.tvdb_id = media.tvdb_id
+        self.title = media.title
+        self.poster_path = media.poster_path
+        self.status = media.status
+        self.canonical_source = None if media.tmdb_id else "tvdb"
 
 
 async def _candidate_shows(db: AsyncSession, user_id: int) -> list[Show]:
@@ -105,6 +157,38 @@ async def _candidate_shows(db: AsyncSession, user_id: int) -> list[Show]:
     user_settings_result = await db.execute(select(UserSettings).where(UserSettings.user_id == user_id))
     user_settings = user_settings_result.scalar_one_or_none()
     dropped_show_ids = set(user_settings.dropped_shows or []) if user_settings else set()
+
+    # Watchlisted shows join in even if nothing is collected or watched yet,
+    # so a premiere of something you mean to start isn't missed (#396).
+    tracked_ids = {s.id for s in shows}
+    by_tmdb = {s.tmdb_id: s for s in shows if s.tmdb_id}
+    by_tvdb = {s.tvdb_id: s for s in shows if s.tvdb_id}
+    watchlisted = await _watchlisted_series(db, user_id)
+    wl_tmdb = {m.tmdb_id for m in watchlisted if m.tmdb_id}
+    wl_tvdb = {m.tvdb_id for m in watchlisted if m.tvdb_id and not m.tmdb_id}
+    if wl_tmdb or wl_tvdb:
+        conditions = []
+        if wl_tmdb:
+            conditions.append(Show.tmdb_id.in_(wl_tmdb))
+        if wl_tvdb:
+            conditions.append(Show.tvdb_id.in_(wl_tvdb))
+        for show in (await db.execute(select(Show).where(or_(*conditions)))).scalars().all():
+            if show.id not in tracked_ids:
+                shows.append(show)
+                by_tmdb.setdefault(show.tmdb_id, show)
+                if show.tvdb_id:
+                    by_tvdb.setdefault(show.tvdb_id, show)
+        for media in watchlisted:
+            known = by_tmdb.get(media.tmdb_id) if media.tmdb_id else by_tvdb.get(media.tvdb_id)
+            if known is None:
+                stand_in = _WatchlistShow(media)
+                shows.append(stand_in)
+                if media.tmdb_id:
+                    by_tmdb[media.tmdb_id] = stand_in
+                else:
+                    by_tvdb[media.tvdb_id] = stand_in
+    for show in shows:
+        show._calendar_from_watchlist = show.id not in tracked_ids if show.id is not None else True
 
     return [
         s for s in shows
@@ -199,6 +283,7 @@ async def compute_calendar(db: AsyncSession, user_id: int) -> dict:
     today = _server_today()
 
     candidates = await _candidate_shows(db, user_id)
+    watchlist_key = await _watchlist_key(db, user_id)
 
     api_key = await get_user_tmdb_key(db, user_id)
     tvdb_api_key = await get_user_tvdb_key(db, user_id)
@@ -213,6 +298,7 @@ async def compute_calendar(db: AsyncSession, user_id: int) -> dict:
         return {
             "schema": CALENDAR_SCHEMA, "generated_at": utcnow().isoformat(),
             "today": today.isoformat(), "shows_checked": 0, "entries": [],
+            "watchlist_key": watchlist_key,
         }
 
     language = await get_user_metadata_language(db, user_id)
@@ -250,6 +336,7 @@ async def compute_calendar(db: AsyncSession, user_id: int) -> dict:
                 "season_number": ep["season_number"],
                 "episode_number": ep["episode_number"],
                 "episode_name": ep["name"],
+                "from_watchlist": getattr(show, "_calendar_from_watchlist", False),
             })
         return out
 
@@ -295,6 +382,7 @@ async def compute_calendar(db: AsyncSession, user_id: int) -> dict:
                     "season_number": ep.get("season_number"),
                     "episode_number": ep.get("episode_number"),
                     "episode_name": ep.get("name"),
+                    "from_watchlist": getattr(show, "_calendar_from_watchlist", False),
                 })
         return out
 
@@ -346,6 +434,7 @@ async def compute_calendar(db: AsyncSession, user_id: int) -> dict:
         "shows_checked": len(candidates),
         "failed_fetches": failures,
         "entries": entries,
+        "watchlist_key": watchlist_key,
     }
 
 
@@ -357,11 +446,14 @@ def _is_incomplete(payload: dict) -> bool:
     return failed > 0 and failed >= INCOMPLETE_MIN_RATIO * max(payload.get("shows_checked") or 0, 1)
 
 
-def _is_cache_fresh(row: UserCalendarCache | None) -> bool:
+def _is_cache_fresh(row: UserCalendarCache | None, watchlist_key: list[int] | None = None) -> bool:
     if not row or (utcnow() - row.computed_at) >= CALENDAR_TTL:
         return False
     payload = row.payload or {}
     if payload.get("schema") != CALENDAR_SCHEMA:
+        return False
+    # Built before a show was added to or removed from the watchlist (#396).
+    if watchlist_key is not None and payload.get("watchlist_key") != watchlist_key:
         return False
     # Computed while TMDB/TheTVDB was failing for some shows: those shows are
     # missing, so retry soon instead of serving a near-empty calendar (and an
@@ -398,7 +490,7 @@ async def _load_or_compute(db: AsyncSession, user_id: int, force: bool) -> dict:
     row = (
         await db.execute(select(UserCalendarCache).where(UserCalendarCache.user_id == user_id))
     ).scalars().first()
-    if not force and _is_cache_fresh(row):
+    if not force and _is_cache_fresh(row, await _watchlist_key(db, user_id)):
         await _resolve_watch_status(db, user_id, row.payload.get("entries", []))
         return {"computed_at": row.computed_at.isoformat(), "cached": True, "calendar": row.payload}
     payload = await compute_calendar(db, user_id)
@@ -490,7 +582,7 @@ async def get_calendar(
         row = (
             await db.execute(select(UserCalendarCache).where(UserCalendarCache.user_id == current_user.id))
         ).scalars().first()
-        fresh = _is_cache_fresh(row)
+        fresh = _is_cache_fresh(row, await _watchlist_key(db, current_user.id))
         # A same-day-stale but still-usable cache (see _is_cache_usable) is
         # served immediately too, not just an exact-day match - the schedule
         # itself rarely changes day to day, and collected/watched are always

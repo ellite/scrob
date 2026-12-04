@@ -29,6 +29,8 @@ const lookaheadDays = CALENDAR_DAY_CHOICES.includes(savedDays) ? savedDays : 14;
 const arr = Astro.url.searchParams.getAll("arr");
 const collection = Astro.url.searchParams.get("collection") ?? "";
 const watch = Astro.url.searchParams.get("watch") ?? "";
+// Shows you follow (collected or started) vs. ones only on your watchlist (#396).
+const source = Astro.url.searchParams.get("source") ?? "";
 const sonarrOnly = arr.includes("in");
 const sonarrMonitored = arr.includes("monitored");
 
@@ -46,9 +48,10 @@ const sonarrConfigured = calendarData?.sonarr_configured ?? false;
 const needsCompute = !loadError && !calendarData?.cached;
 const entries = (calendarData?.calendar?.entries ?? []).filter((e) =>
   (collection === "in" ? e.collected : collection === "out" ? !e.collected : true) &&
-  (watch === "watched" ? e.watched : watch === "unwatched" ? !e.watched : true)
+  (watch === "watched" ? e.watched : watch === "unwatched" ? !e.watched : true) &&
+  (source === "watchlist" ? e.from_watchlist : source === "tracked" ? !e.from_watchlist : true)
 );
-const hasFilters = !!(arr.length || collection || watch);
+const hasFilters = !!(arr.length || collection || watch || source);
 const todayIso = calendarData?.calendar?.today ?? new Date().toISOString().slice(0, 10);
 
 function dayLabel(iso: string, today: string): string {
@@ -102,6 +105,8 @@ const days = Object.keys(byDay);
           options: [{ value: "in", label: m.filter_collected_option() }, { value: "out", label: m.filter_not_collected_option() }] },
         { key: "watch", label: m.filter_watched(), multi: false, selected: watch ? [watch] : [],
           options: [{ value: "watched", label: m.filter_watched_option() }, { value: "unwatched", label: m.filter_unwatched_option() }] },
+        { key: "source", label: m.calendar_filter_source(), multi: false, selected: source ? [source] : [],
+          options: [{ value: "tracked", label: m.calendar_filter_tracked() }, { value: "watchlist", label: m.calendar_filter_watchlist() }] },
       ]}
     />
     <button
@@ -152,6 +157,7 @@ const days = Object.keys(byDay);
                       <div class="font-bold text-zinc-100 truncate">{e.show_title}</div>
                       {e.collected && <span class="text-[10px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded-full bg-purple-500/20 text-purple-400">{m.calendar_badge_collected()}</span>}
                       {e.watched && <span class="text-[10px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded-full bg-green-500/20 text-green-400">{m.calendar_badge_watched()}</span>}
+                      {e.from_watchlist && <span class="text-[10px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded-full bg-amber-500/20 text-amber-400 shrink-0">{m.calendar_badge_watchlist()}</span>}
                     </div>
                     <div class="text-sm text-zinc-500 truncate">{sxe && <span class="font-bold text-blue-400">{sxe}</span>} {sxe && '· '}{e.episode_name || m.common_tba()}</div>
                   </div>

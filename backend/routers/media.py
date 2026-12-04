@@ -1864,6 +1864,7 @@ async def airing_today_collected(
         _is_cache_usable,
         _load_or_compute,
         _server_today,
+        _watchlist_key,
     )
 
     # First load after local midnight would otherwise block this widget on a
@@ -1878,7 +1879,7 @@ async def airing_today_collected(
             select(UserCalendarCache).where(UserCalendarCache.user_id == effective_user_id)
         )
     ).scalars().first()
-    fresh = _is_cache_fresh(row)
+    fresh = _is_cache_fresh(row, await _watchlist_key(db, effective_user_id))
     if fresh or _is_cache_usable(row):
         calendar = row.payload
         if not fresh:

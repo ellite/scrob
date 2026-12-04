@@ -69,7 +69,7 @@ def test_seasons_to_scan_combines_next_last_and_specials():
 import asyncio
 from datetime import datetime, timedelta
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from routers import calendar as calendar_router
 from routers.calendar import CALENDAR_SCHEMA, INCOMPLETE_RETRY, _is_cache_fresh
@@ -115,8 +115,77 @@ def test_compute_calendar_counts_failed_provider_calls():
          patch("routers.shows.get_user_tvdb_key", AsyncMock(return_value=None)), \
          patch("core.translations.get_user_metadata_language", AsyncMock(return_value=None)), \
          patch("core.tmdb.get_show_light", light), patch("core.tmdb.get_season", season), \
-         patch.object(calendar_router, "get_order_keys_for_series", AsyncMock(return_value={})):
+         patch.object(calendar_router, "get_order_keys_for_series", AsyncMock(return_value={})), \
+         patch.object(calendar_router, "_watchlist_key", AsyncMock(return_value=[])):
         payload = asyncio.run(calendar_router.compute_calendar(AsyncMock(), 1))
 
     assert payload["failed_fetches"] == 1
     assert payload["shows_checked"] == 2
+
+
+# -- #396: watchlisted shows join the calendar --------------------------------
+
+def _result(scalars=None, one=None):
+    res = MagicMock()
+    res.scalars.return_value.all.return_value = scalars or []
+    res.scalar_one_or_none.return_value = one
+    return res
+
+
+def _show(id, tmdb_id, tvdb_id=None, status="Returning Series"):
+    return SimpleNamespace(id=id, tmdb_id=tmdb_id, tvdb_id=tvdb_id, title=f"S{id}", poster_path=None,
+                           status=status, canonical_source=None)
+
+
+def _media(tmdb_id, tvdb_id=None, status="Returning Series"):
+    return SimpleNamespace(tmdb_id=tmdb_id, tvdb_id=tvdb_id, title=f"M{tmdb_id or tvdb_id}",
+                           poster_path="p.jpg", status=status)
+
+
+def test_watchlisted_shows_join_the_candidates():
+    tracked = _show(1, 100)
+    known_unwatched = _show(2, 200)
+    db = AsyncMock()
+    db.execute.side_effect = [
+        _result([tracked]),                       # collected/watched shows
+        _result(one=None),                        # user settings
+        _result([known_unwatched]),               # Show rows of watchlisted shows
+    ]
+    watchlisted = [_media(100), _media(200), _media(300), _media(None, tvdb_id=900), _media(400, status="Ended")]
+    with patch.object(calendar_router, "_watchlisted_series", AsyncMock(return_value=watchlisted)):
+        shows = asyncio.run(calendar_router._candidate_shows(db, 1))
+
+    by_key = {(s.tmdb_id, s.tvdb_id): s for s in shows}
+    assert set(by_key) == {(100, None), (200, None), (300, None), (None, 900)}
+    assert by_key[(100, None)]._calendar_from_watchlist is False   # tracked anyway
+    assert by_key[(200, None)]._calendar_from_watchlist is True
+    stand_in = by_key[(300, None)]
+    assert stand_in.id is None and stand_in._calendar_from_watchlist is True
+    tvdb_only = by_key[(None, 900)]
+    assert calendar_router._is_tvdb_show(tvdb_only)
+
+
+def test_cache_is_stale_when_the_watchlist_changed():
+    row = _row(timedelta(hours=1))
+    row.payload["watchlist_key"] = [1, 2]
+    assert _is_cache_fresh(row, [1, 2])
+    assert not _is_cache_fresh(row, [1, 2, 3])
+    assert _is_cache_fresh(row)  # callers that don't check the watchlist
+
+
+def test_cached_only_request_checks_the_watchlist_key():
+    row = _row(timedelta(hours=1))
+    row.payload["watchlist_key"] = [7]
+    db = AsyncMock()
+    found = MagicMock()
+    found.scalars.return_value.first.return_value = row
+    db.execute.return_value = found
+    with patch.object(calendar_router, "_watchlist_key", AsyncMock(return_value=[7])) as key, \
+         patch.object(calendar_router, "_resolve_watch_status", AsyncMock()), \
+         patch.object(calendar_router, "_apply_sonarr", AsyncMock(side_effect=lambda db, uid, result, *a: result)):
+        result = asyncio.run(calendar_router.get_calendar(
+            cached_only=True, sonarr_only=False, sonarr_monitored=False, days=14,
+            db=db, current_user=SimpleNamespace(id=1),
+        ))
+    key.assert_awaited_once_with(db, 1)
+    assert result["cached"] is True
