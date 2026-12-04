@@ -2421,5 +2421,18 @@
   "settings_display_rating_source_tomatometer": "Rotten Tomatoes – Tomatometer (críticos)",
   "settings_display_rating_source_popcornmeter": "Rotten Tomatoes – Popcornmeter (público)",
   "settings_display_show_tmdb": "Mostrar também o TMDB",
-  "settings_display_show_tmdb_description": "Mantém a estrela do TMDB no mesmo emblema, p. ex. «★ 8.3 | 🍿 94%»."
+  "settings_display_show_tmdb_description": "Mantém a estrela do TMDB no mesmo emblema, p. ex. «★ 8.3 | 🍿 94%».",
+  "list_auto_remove_watched": "Remover automaticamente os itens vistos",
+  "list_auto_remove_watched_help": "Um item é removido após uma visualização completa que aconteça depois de ativar esta opção. Séries e temporadas saem quando todos os episódios lançados estiverem vistos. As remoções são sincronizadas com os serviços ligados.",
+  "list_auto_remove_save_error": "Não foi possível guardar a definição da lista.",
+  "list_auto_remove_load_error": "Não foi possível carregar as suas listas.",
+  "list_auto_remove_include_earlier": "Contar também visualizações desde que cada item foi adicionado",
+  "list_auto_remove_include_earlier_help": "Aplica-se dentro de cinco minutos e remove também os itens vistos antes de ativar a remoção automática.",
+  "list_auto_remove_trash_title": "Removidos recentemente (7 dias)",
+  "list_auto_remove_trash_empty": "Nada foi removido automaticamente nos últimos 7 dias.",
+  "list_auto_remove_trash_load_error": "Não foi possível carregar os itens removidos recentemente.",
+  "list_auto_remove_restore": "Restaurar",
+  "list_auto_remove_restore_last_run": "Restaurar tudo da última execução",
+  "list_auto_remove_restore_error": "Não foi possível restaurar.",
+  "list_auto_remove_restore_skipped": "Alguns itens já estavam na lista ou a lista já não existe."
 }

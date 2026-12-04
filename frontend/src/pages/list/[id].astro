@@ -177,9 +177,12 @@ const sonarrUrl = `${origin}/api/proxy/sonarr-compat/${list?.id}`;
               />
             </div>
             {!list.is_watchlist && (
-              <label class="flex items-start gap-3 text-sm text-zinc-300">
-                <input id="edit-auto-remove" type="checkbox" checked={list.auto_remove_watched} class="mt-1 accent-blue-500" />
+              <label class="flex items-start justify-between gap-4 text-sm text-zinc-300 cursor-pointer">
                 <span>{m.list_auto_remove_watched()}<span class="block text-xs text-zinc-400 mt-1">{m.list_auto_remove_watched_help()}</span></span>
+                <span class="relative inline-flex items-center shrink-0 mt-0.5">
+                  <input id="edit-auto-remove" type="checkbox" checked={list.auto_remove_watched} class="sr-only peer" />
+                  <div class="w-11 h-6 bg-zinc-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-500 peer-disabled:opacity-50"></div>
+                </span>
               </label>
             )}
             <div>

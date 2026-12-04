@@ -926,10 +926,16 @@ async def _restore(db: AsyncSession, entries) -> dict:
     restored, skipped, pushes = await restore_removals(db, entries)
     await db.commit()
     for push_user_id, slug, media, season_number in pushes:
-        if slug is None:
-            await _push_watchlist_item(db, push_user_id, media, season_number=season_number, remove=False)
-        else:
-            await _push_list_item_to_trakt(db, push_user_id, slug, media, season_number=season_number, remove=False)
+        # The restore is already committed: a failed push must not turn it
+        # into an error response or skip the remaining pushes.
+        try:
+            if slug is None:
+                await _push_watchlist_item(db, push_user_id, media, season_number=season_number, remove=False)
+            else:
+                await _push_list_item_to_trakt(db, push_user_id, slug, media, season_number=season_number, remove=False)
+        except Exception:
+            logging.getLogger(__name__).exception("Pushing a restored list item failed")
+            await db.rollback()
     return {"restored": restored, "skipped": skipped}
 
 

@@ -1,10 +1,14 @@
-"""Add opt-in removal of newly watched list items, with a restore trash."""
+"""Add opt-in removal of newly watched list items, with a restore trash.
+
+Revision ID: listautowatch
+Revises: spoilers
+"""
 
 from alembic import op
 import sqlalchemy as sa
 
 revision = "listautowatch"
-down_revision = "uilang"
+down_revision = "spoilers"
 branch_labels = None
 depends_on = None
 
