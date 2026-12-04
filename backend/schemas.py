@@ -123,6 +123,11 @@ class TotpBackupCodeItem(BaseModel):
 class TotpBackupCodesResponse(BaseModel):
     codes: list[TotpBackupCodeItem]
 
+class HomeSection(BaseModel):
+    key: str = Field(min_length=1, max_length=40)
+    visible: bool = True
+
+
 class UserSettings(BaseModel):
     tmdb_api_key: Optional[str] = None
     rpdb_api_key: Optional[str] = Field(default=None, max_length=255)
@@ -241,6 +246,7 @@ class UserSettings(BaseModel):
     hide_watched_from_recently_added: Optional[bool] = None
     condense_history_by_show: Optional[bool] = None
     one_click_watched: Optional[bool] = None
+    home_sections: Optional[list[HomeSection]] = Field(default=None, max_length=30)
     rate_prompt_movies: Optional[bool] = None
     rate_prompt_episodes: Optional[bool] = None
     duplicate_watch_window_minutes: Optional[int] = Field(default=None, ge=0)

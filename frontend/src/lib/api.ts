@@ -564,6 +564,7 @@ export interface UserSettings {
   duplicate_watch_window_minutes: number | null;
   condense_history_by_show: boolean;
   one_click_watched?: boolean;
+  home_sections?: { key: string; visible: boolean }[] | null;
   rating_source: 'tmdb' | 'imdb' | 'tomatometer' | 'popcornmeter' | 'metacritic' | 'letterboxd' | 'trakt';
   rating_show_tmdb: boolean;
   /** Order key, or null to inherit server_episode_order. */
