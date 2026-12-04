@@ -2,6 +2,8 @@
 import Base from "../layouts/Base.astro";
 import MediaCard from "../components/MediaCard.astro";
 import Pagination from "../components/Pagination.astro";
+import MediaListRow from "../components/MediaListRow.astro";
+import ViewToggle from "../components/ViewToggle.astro";
 import FilterPanel from "../components/FilterPanel.astro";
 import SortButton from "../components/SortButton.astro";
 import { api, type MediaItem } from "../lib/api";
@@ -30,10 +32,13 @@ const { token, user } = Astro.locals;
 Astro.response.headers.set("Cache-Control", "no-store");
 
 let hasTmdbKey = false;
+// #120: grid (default) or list, remembered per page in view_modes.
+let viewModes: Record<string, string> | null = null;
 let hasSonarr = false;
 if (token) {
   const settings = await api.auth.getSettings(token);
   hasTmdbKey = !!settings?.has_effective_tmdb_key;
+  viewModes = settings?.view_modes ?? null;
   hasSonarr = !!settings?.has_effective_sonarr;
 } else {
   // Anonymous visitor - only reachable at all when the admin enabled
@@ -98,6 +103,7 @@ inList.forEach((v) => baseParams.append("in_list", v));
 dropped.forEach((v) => baseParams.append("dropped", v));
 myRating.forEach((rating) => baseParams.append("my_rating", String(rating)));
 const baseUrl = `/shows?${baseParams.toString()}`;
+const viewMode: "grid" | "list" = viewModes?.shows === "list" ? "list" : "grid";
 ---
 
 <Base title={m.explore_shows_title()}>
@@ -112,6 +118,7 @@ const baseUrl = `/shows?${baseParams.toString()}`;
 
     {hasTmdbKey && (
       <div class="flex items-center gap-3">
+        {user && <ViewToggle page="shows" current={viewMode} viewModes={viewModes} />}
         <SortButton
           id="explore-show-category"
           current={category}
@@ -162,9 +169,15 @@ const baseUrl = `/shows?${baseParams.toString()}`;
     </div>
   ) : (
     <>
-      <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-6">
-        {data.results.map(item => <MediaCard item={item} />)}
-      </div>
+      {viewMode === "list" ? (
+        <div class="flex flex-col gap-3">
+          {data.results.map(item => <MediaListRow item={item} />)}
+        </div>
+      ) : (
+        <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-6">
+          {data.results.map(item => <MediaCard item={item} />)}
+        </div>
+      )}
 
       <Pagination
         currentPage={data.page}

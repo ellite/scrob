@@ -247,6 +247,7 @@ class UserSettings(BaseModel):
     condense_history_by_show: Optional[bool] = None
     one_click_watched: Optional[bool] = None
     home_sections: Optional[list[HomeSection]] = Field(default=None, max_length=30)
+    view_modes: Optional[dict[Literal["next_up", "movies", "shows"], Literal["grid", "list"]]] = None
     rate_prompt_movies: Optional[bool] = None
     rate_prompt_episodes: Optional[bool] = None
     duplicate_watch_window_minutes: Optional[int] = Field(default=None, ge=0)

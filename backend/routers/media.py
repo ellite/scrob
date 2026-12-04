@@ -2539,6 +2539,8 @@ async def get_tmdb_list(
                         "poster_path": tmdb.poster_url(res.get("poster_path")),
                         "release_date": res.get("release_date") or res.get("first_air_date"),
                         "tmdb_rating": res.get("vote_average"),
+                        # Shown by the Shows/Movies list view (#120).
+                        "overview": res.get("overview") or None,
                         "in_library": tmdb_id in library_tmdb_ids,
                         "adult": res.get("adult", False),
                     }

@@ -210,6 +210,9 @@ class UserSettings(Base):
     # (#114). Null means the default layout; the frontend fills in any
     # section added later (frontend/src/lib/homeSections.ts).
     home_sections : Mapped[Optional[list]] = mapped_column(JSONB, nullable=True)
+    # Grid or list layout per page, e.g. {"next_up": "list"} (#499, #120).
+    # A page missing from the dict uses the grid.
+    view_modes : Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
     # Web UI language (e.g. "fr"). Null means the default, English.
     # Distinct from profile.metadata_language, which only
     # localizes TMDB/TVDB titles and overviews. The frontend mirrors it into
