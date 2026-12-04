@@ -78,6 +78,7 @@ class UserSettings(Base):
     trakt_refresh_token      : Mapped[Optional[str]]      = mapped_column(String(2000))
     trakt_token_expires_at   : Mapped[Optional[int]]      = mapped_column(BigInteger)  # Unix timestamp
     trakt_device_code        : Mapped[Optional[str]]      = mapped_column(String(255))  # Temporary during device auth
+    trakt_code_verifier      : Mapped[Optional[str]]      = mapped_column(String(128))  # PKCE verifier, temporary during device auth (#457)
 
     # Trakt inbound sync flags (Trakt → Scrob)
     trakt_sync_watched       : Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")

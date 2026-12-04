@@ -7,7 +7,10 @@ Rate limits: 1000 requests per 5 minutes per user.
 """
 
 import asyncio
+import base64
+import hashlib
 import logging
+import secrets
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -82,36 +85,65 @@ def _headers(client_id: str, access_token: Optional[str] = None) -> dict:
 
 
 # ── Device Authentication ─────────────────────────────────────────────────────
+#
+# Trakt deprecated the client secret on 2026-10-01 and new API apps don't get
+# one (#457). The secret is optional on every /oauth body, so it is only sent
+# when the user has one. Apps without one use PKCE: a random verifier, whose
+# S256 challenge goes with the device code request and the verifier itself
+# with the device token request.
 
-async def start_device_auth(client_id: str) -> dict:
+
+def _with_secret(body: dict, client_secret: Optional[str]) -> dict:
+    if client_secret:
+        body["client_secret"] = client_secret
+    return body
+
+
+def new_pkce_verifier() -> str:
+    """43-128 chars from the unreserved set, per RFC 7636 / Trakt's PKCE guide."""
+    return secrets.token_urlsafe(64)[:96]
+
+
+def pkce_challenge(verifier: str) -> str:
+    """S256 challenge: base64url(SHA-256(verifier)) without padding."""
+    digest = hashlib.sha256(verifier.encode("ascii")).digest()
+    return base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+
+
+async def start_device_auth(client_id: str, code_verifier: Optional[str] = None) -> dict:
     """Start the device authentication flow.
 
     Returns: {device_code, user_code, verification_url, expires_in, interval}
     """
+    body: dict = {"client_id": client_id}
+    if code_verifier:
+        body["code_challenge"] = pkce_challenge(code_verifier)
+        body["code_challenge_method"] = "S256"
     async with httpx.AsyncClient(timeout=TIMEOUT) as client:
         resp = await client.post(
             f"{TRAKT_BASE}/oauth/device/code",
-            json={"client_id": client_id},
+            json=body,
             headers={"Content-Type": "application/json"},
         )
         resp.raise_for_status()
         return resp.json()
 
 
-async def poll_device_token(client_id: str, client_secret: str, device_code: str) -> Optional[dict]:
+async def poll_device_token(
+    client_id: str, client_secret: Optional[str], device_code: str, code_verifier: Optional[str] = None,
+) -> Optional[dict]:
     """Poll for the device token.
 
     Returns token dict on success, None if still pending (authorization_pending / slow_down).
     Raises httpx.HTTPStatusError on permanent failure (expired / denied).
     """
+    body = _with_secret({"code": device_code, "client_id": client_id}, client_secret)
+    if code_verifier:
+        body["code_verifier"] = code_verifier
     async with httpx.AsyncClient(timeout=TIMEOUT) as client:
         resp = await client.post(
             f"{TRAKT_BASE}/oauth/device/token",
-            json={
-                "code": device_code,
-                "client_id": client_id,
-                "client_secret": client_secret,
-            },
+            json=body,
             headers={"Content-Type": "application/json"},
         )
         if resp.status_code == 200:
@@ -123,35 +155,34 @@ async def poll_device_token(client_id: str, client_secret: str, device_code: str
         return None
 
 
-async def refresh_access_token(client_id: str, client_secret: str, refresh_token: str) -> dict:
-    """Exchange a refresh token for a new access token."""
+async def refresh_access_token(client_id: str, client_secret: Optional[str], refresh_token: str) -> dict:
+    """Exchange a refresh token for a new access token. Trakt rotates refresh
+    tokens: the one sent here is spent, so callers must store the new one."""
     async with httpx.AsyncClient(timeout=TIMEOUT) as client:
         resp = await client.post(
             f"{TRAKT_BASE}/oauth/token",
-            json={
+            json=_with_secret({
                 "refresh_token": refresh_token,
                 "client_id": client_id,
-                "client_secret": client_secret,
                 "redirect_uri": "urn:ietf:wg:oauth:2.0:oob",
                 "grant_type": "refresh_token",
-            },
+            }, client_secret),
             headers={"Content-Type": "application/json"},
         )
         resp.raise_for_status()
         return resp.json()
 
 
-async def revoke_token(client_id: str, client_secret: str, access_token: str) -> None:
+async def revoke_token(client_id: str, client_secret: Optional[str], access_token: str) -> None:
     """Revoke an access token (disconnect)."""
     try:
         async with httpx.AsyncClient(timeout=TIMEOUT) as client:
             await client.post(
                 f"{TRAKT_BASE}/oauth/revoke",
-                json={
+                json=_with_secret({
                     "token": access_token,
                     "client_id": client_id,
-                    "client_secret": client_secret,
-                },
+                }, client_secret),
                 headers={"Content-Type": "application/json"},
             )
     except Exception as exc:
