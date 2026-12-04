@@ -681,6 +681,18 @@ export interface ScrobbleConnectionCreate {
 
 export type ScrobbleConnectionUpdate = Pick<ScrobbleConnectionCreate, "sync_collection" | "sync_watched" | "sync_playback" | "ignore_unmatched">;
 
+/** Narrows /history to one show, one season of it, or one list's titles (#321). */
+export interface HistoryScopeParams {
+  show_tmdb_id?: number;
+  show_tvdb_id?: number;
+  season?: number;
+  list_id?: number;
+}
+
+export type HistoryScope =
+  | { kind: "show"; title: string | null; poster_path: string | null; show_tmdb_id: number | null; show_tvdb_id: number | null; season: number | null; seasons: number[] }
+  | { kind: "list"; title: string; list_id: number; is_watchlist: boolean };
+
 export interface ServiceStatus {
   configured: boolean;
   connected: boolean;
@@ -1604,8 +1616,8 @@ export const api = {
   },
 
   history: {
-    list: (params?: { page?: number; page_size?: number; type?: string; q?: string }, token?: string) =>
-      get<{ page: number; page_size: number; total_pages: number; total_results: number; results: WatchEvent[] }>("/history", params, token),
+    list: (params?: HistoryScopeParams & { page?: number; page_size?: number; type?: string; q?: string }, token?: string) =>
+      get<{ page: number; page_size: number; total_pages: number; total_results: number; results: WatchEvent[]; scope?: HistoryScope }>("/history", params, token),
 
     markAsWatched: (body: { tmdb_id: number; media_type: string; watched_at?: string | null; completed?: boolean }, token: string) =>
       post<{ message: string }>("/history", body, token),

@@ -181,7 +181,7 @@ const viewerTz = getViewerTimeZone(Astro.cookies);
                 />
               </div>
             )}
-            {user && <WatchStats plays={season.play_count} watchTimeMinutes={season.watch_time_minutes} lastWatchedAt={season.last_watched_at} timeZone={viewerTz} />}
+            {user && <WatchStats plays={season.play_count} watchTimeMinutes={season.watch_time_minutes} lastWatchedAt={season.last_watched_at} historyHref={`/show/${id}/history?season=${season_number}`} timeZone={viewerTz} />}
 
             {user && season.show_in_library && (
               <div class="mb-6">

@@ -214,7 +214,7 @@ const posterPath = show
                 />
               </div>
             )}
-            {user && <WatchStats plays={show.play_count} watchTimeMinutes={show.watch_time_minutes} lastWatchedAt={show.last_watched_at} timeZone={getViewerTimeZone(Astro.cookies)} />}
+            {user && <WatchStats plays={show.play_count} watchTimeMinutes={show.watch_time_minutes} lastWatchedAt={show.last_watched_at} historyHref={`/show/tvdb/${id}/history`} timeZone={getViewerTimeZone(Astro.cookies)} />}
             {user && show.tmdb_id_cross && (
               <div class="mb-6">
                 <EpisodeOrderSelector
