@@ -4,6 +4,7 @@ import MediaRow from "../components/MediaRow.astro";
 import MediaCard from "../components/MediaCard.astro";
 import EpisodeCard from "../components/EpisodeCard.astro";
 import ContinueWatchingCard from "../components/ContinueWatchingCard.astro";
+import CardActionBar from "../components/CardActionBar.astro";
 import { api, type ContinueWatchingItem, type MediaItem, tmdbImageUrl } from "../lib/api";
 import { formatEpisodesLeft } from "../lib/media-format";
 import { episodeHref } from "../lib/episodeHref";
@@ -222,7 +223,7 @@ const discoverBackdropUrl = discoverPick?.backdrop_path
             </a>
           </div>
 
-          <div class="flex-1 flex items-end pb-6 sm:pb-8">
+          <div class="flex-1 flex flex-col justify-end pb-6 sm:pb-8">
             <a href={heroHref} class="block max-w-2xl group">
               {episodeLabel && (
                 <span class="inline-block text-xs font-bold uppercase tracking-widest text-blue-400 bg-blue-500/10 border border-blue-500/20 px-3 py-1 rounded-full mb-3">
@@ -241,6 +242,29 @@ const discoverBackdropUrl = discoverPick?.backdrop_path
                 </p>
               )}
             </a>
+            {/* #248: the same quick actions the Next Up cards have, handled by
+                Base.astro's [data-card] click delegation. */}
+            <div
+              class="mt-4 w-56 rounded-xl overflow-hidden border border-white/10 shadow-lg"
+              data-card
+              data-tmdb-id={hero.tmdb_id != null ? String(hero.tmdb_id) : ""}
+              data-media-id={hero.id != null ? String(hero.id) : ""}
+              data-media-type={hero.type}
+              data-show-tmdb-id={hero.show_tmdb_id ? String(hero.show_tmdb_id) : ""}
+              data-show-tvdb-id={hero.show_tvdb_id ? String(hero.show_tvdb_id) : ""}
+              data-season={hero.season_number != null ? String(hero.season_number) : ""}
+              data-episode-number={hero.episode_number != null ? String(hero.episode_number) : ""}
+              data-air-date={hero.release_date ?? ""}
+            >
+              <CardActionBar
+                watched={hero.watched ?? false}
+                inLists={hero.in_lists ?? []}
+                inLibrary={hero.in_library ?? false}
+                collectionPct={hero.collection_pct ?? (hero.in_library ? 100 : 0)}
+                watchPct={hero.watched ? 100 : 0}
+                isSeries={hero.type === "series"}
+              />
+            </div>
           </div>
         </div>
 
