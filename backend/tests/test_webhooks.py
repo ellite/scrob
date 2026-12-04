@@ -1239,9 +1239,12 @@ class ResolveTvdbEpisodeToTmdbPositionTests(IsolatedAsyncioTestCase):
             patch("routers.webhooks.get_mapping_by_tvdb_position", AsyncMock(return_value=None)),
             patch("routers.webhooks.ensure_episode_order_mapping_for_season", AsyncMock(return_value=[new_mapping])),
             patch("routers.webhooks.reconcile_divergent_episode_media", AsyncMock()) as reconcile_mock,
+            patch("routers.webhooks.refresh_episode_orders_for_show", AsyncMock()) as refresh_mock,
         ):
             result = await _resolve_tvdb_episode_to_tmdb_position(db, show, 2, 1, "tmdb-key", "tvdb-key")
         self.assertEqual(result, (1, 25))
+        # #598: the stored TVDB orders are rebuilt from the grown mapping.
+        refresh_mock.assert_awaited_once_with(db, show, "tmdb-key", "tvdb-key", force_mapping=False)
         reconcile_mock.assert_awaited_once_with(db, show, season_number=2)
 
     async def test_returns_none_when_genuinely_unmapped(self):
