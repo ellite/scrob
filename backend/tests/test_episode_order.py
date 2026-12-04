@@ -982,7 +982,7 @@ class ReconcileDivergentEpisodeMediaTests(unittest.IsolatedAsyncioTestCase):
             SimpleNamespace(tmdb_season_number=1, tmdb_episode_number=1, tvdb_season_number=1, tvdb_episode_number=1),
         ])
         stats = await reconcile_divergent_episode_media(db, self._show())
-        self.assertEqual(stats, {"merged": 0, "checked": 0})
+        self.assertEqual(stats, {"merged": 0, "relocated": 0, "checked": 0})
 
     async def test_no_op_when_only_one_side_of_the_pair_exists(self) -> None:
         canonical = Media(id=1, tmdb_id=100, media_type=MediaType.episode, show_id=9, season_number=1, episode_number=25)
@@ -994,6 +994,53 @@ class ReconcileDivergentEpisodeMediaTests(unittest.IsolatedAsyncioTestCase):
         ]
         stats = await reconcile_divergent_episode_media(db, self._show())
         self.assertEqual(stats["merged"], 0)
+
+    async def test_moves_a_divergent_row_when_nothing_sits_at_the_tmdb_position(self) -> None:
+        # #598: every play of a newly aired episode came in TVDB-numbered, so
+        # there is no TMDB-numbered row to merge into - the row is moved.
+        divergent = Media(id=2, tmdb_id=None, tvdb_id=700, media_type=MediaType.episode, show_id=9, season_number=2, episode_number=10)
+        db = AsyncMock()
+        db.begin_nested = MagicMock(return_value=_NestedTxn())
+        db.flush = AsyncMock()
+        holder = MagicMock()
+        holder.first.return_value = None
+        db.execute.side_effect = [
+            _ExistingResult([SimpleNamespace(tmdb_season_number=1, tmdb_episode_number=24, tvdb_season_number=2, tvdb_episode_number=10, tvdb_id=700, tmdb_episode_id=5555)]),
+            _ScalarOneResult(None),  # nothing at the TMDB position
+            _ScalarOneResult(divergent),
+            holder,  # no other row holds TMDB id 5555
+        ]
+        stats = await reconcile_divergent_episode_media(db, self._show())
+        self.assertEqual(stats, {"merged": 0, "relocated": 1, "checked": 1})
+        self.assertEqual((divergent.season_number, divergent.episode_number, divergent.tmdb_id, divergent.tvdb_id), (1, 24, 5555, 700))
+
+    async def test_does_not_move_when_the_tmdb_id_belongs_to_another_row(self) -> None:
+        divergent = Media(id=2, tmdb_id=None, tvdb_id=700, media_type=MediaType.episode, show_id=9, season_number=2, episode_number=10)
+        db = AsyncMock()
+        db.begin_nested = MagicMock(return_value=_NestedTxn())
+        holder = MagicMock()
+        holder.first.return_value = (99,)
+        db.execute.side_effect = [
+            _ExistingResult([SimpleNamespace(tmdb_season_number=1, tmdb_episode_number=24, tvdb_season_number=2, tvdb_episode_number=10, tvdb_id=700, tmdb_episode_id=5555)]),
+            _ScalarOneResult(None),
+            _ScalarOneResult(divergent),
+            holder,
+        ]
+        stats = await reconcile_divergent_episode_media(db, self._show())
+        self.assertEqual(stats["relocated"], 0)
+        self.assertEqual((divergent.season_number, divergent.episode_number), (2, 10))
+
+    async def test_does_not_move_an_unrelated_row_at_the_tvdb_position(self) -> None:
+        unrelated = Media(id=2, tmdb_id=None, tvdb_id=123, media_type=MediaType.episode, show_id=9, season_number=2, episode_number=10)
+        db = AsyncMock()
+        db.execute.side_effect = [
+            _ExistingResult([SimpleNamespace(tmdb_season_number=1, tmdb_episode_number=24, tvdb_season_number=2, tvdb_episode_number=10, tvdb_id=700, tmdb_episode_id=5555)]),
+            _ScalarOneResult(None),
+            _ScalarOneResult(unrelated),
+        ]
+        stats = await reconcile_divergent_episode_media(db, self._show())
+        self.assertEqual(stats["relocated"], 0)
+        self.assertEqual((unrelated.season_number, unrelated.episode_number), (2, 10))
 
     async def test_merges_a_genuinely_divergent_pair(self) -> None:
         canonical = Media(id=1, tmdb_id=100, media_type=MediaType.episode, show_id=9, season_number=1, episode_number=25)
@@ -1014,7 +1061,7 @@ class ReconcileDivergentEpisodeMediaTests(unittest.IsolatedAsyncioTestCase):
             None,  # update(Comment)
         ]
         stats = await reconcile_divergent_episode_media(db, self._show())
-        self.assertEqual(stats, {"merged": 1, "checked": 1})
+        self.assertEqual(stats, {"merged": 1, "relocated": 0, "checked": 1})
         db.delete.assert_awaited_once_with(divergent)
 
     async def test_merges_a_divergent_row_identified_by_tvdb_id(self) -> None:
@@ -1035,7 +1082,7 @@ class ReconcileDivergentEpisodeMediaTests(unittest.IsolatedAsyncioTestCase):
             None,  # update(Comment)
         ]
         stats = await reconcile_divergent_episode_media(db, self._show())
-        self.assertEqual(stats, {"merged": 1, "checked": 1})
+        self.assertEqual(stats, {"merged": 1, "relocated": 0, "checked": 1})
         db.delete.assert_awaited_once_with(divergent)
 
     async def test_does_not_merge_when_tvdb_id_differs_even_if_tmdb_id_collides(self) -> None:
@@ -1095,7 +1142,7 @@ class ReconcileDivergentEpisodeMediaTests(unittest.IsolatedAsyncioTestCase):
             _ScalarOneResult(Media(id=2, tmdb_id=700, media_type=MediaType.episode, show_id=9, season_number=2, episode_number=1)),
         ]
         stats = await reconcile_divergent_episode_media(db, self._show())
-        self.assertEqual(stats, {"merged": 0, "checked": 1})
+        self.assertEqual(stats, {"merged": 0, "relocated": 0, "checked": 1})
 
 
 class RunEpisodeOrderMappingReconciliationTests(unittest.IsolatedAsyncioTestCase):

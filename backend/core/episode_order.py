@@ -1306,7 +1306,7 @@ async def reconcile_divergent_episode_media(
         query = query.where(EpisodeOrderMapping.tvdb_season_number == season_number)
     mappings = (await db.execute(query)).scalars().all()
 
-    stats = {"merged": 0, "checked": 0}
+    stats = {"merged": 0, "relocated": 0, "checked": 0}
 
     for mapping in mappings:
         if (
@@ -1333,7 +1333,7 @@ async def reconcile_divergent_episode_media(
             )
         )).scalars().first()
 
-        if not canonical or not divergent or canonical.id == divergent.id:
+        if not divergent or (canonical is not None and canonical.id == divergent.id):
             continue
 
         # Safety check: a Media row sitting at the raw TVDB position isn't
@@ -1352,6 +1352,22 @@ async def reconcile_divergent_episode_media(
         if divergent_tvdb_id != mapping.tvdb_id:
             continue
 
+        if canonical is None:
+            # Nothing tracked at the TMDB position yet - common when every
+            # play of a newly aired episode came from a TVDB-numbered source
+            # (#598). Move the row there instead of merging, as long as no
+            # other row already holds this episode's TMDB id.
+            try:
+                async with db.begin_nested():
+                    if await _relocate_divergent_episode(db, divergent, mapping):
+                        stats["relocated"] += 1
+            except Exception:
+                logger.exception(
+                    "Failed to move divergent episode media (show=%s divergent=%s)",
+                    show.id, divergent.id,
+                )
+            continue
+
         try:
             async with db.begin_nested():
                 await _merge_episode_media(db, canonical, divergent)
@@ -1363,6 +1379,32 @@ async def reconcile_divergent_episode_media(
             )
 
     return stats
+
+
+async def _relocate_divergent_episode(db: AsyncSession, divergent: Media, mapping) -> bool:
+    """Renumber a TVDB-positioned episode row to its TMDB position and give it
+    the TMDB episode id. False (and untouched) when that id belongs to some
+    other row, which would make this a merge, not a move."""
+    tmdb_episode_id = mapping.tmdb_episode_id
+    if tmdb_episode_id is not None and divergent.tmdb_id != tmdb_episode_id:
+        holder = (await db.execute(
+            select(Media.id).where(
+                Media.tmdb_id == tmdb_episode_id,
+                Media.media_type == MediaType.episode,
+                Media.id != divergent.id,
+            ).limit(1)
+        )).first()
+        if holder is not None:
+            return False
+    if divergent.tvdb_id is None and divergent.tmdb_id == mapping.tvdb_id:
+        # Pre-#447 row: its TVDB id lives in tmdb_id. Move it where it belongs.
+        divergent.tvdb_id = mapping.tvdb_id
+    divergent.season_number = mapping.tmdb_season_number
+    divergent.episode_number = mapping.tmdb_episode_number
+    if tmdb_episode_id is not None:
+        divergent.tmdb_id = tmdb_episode_id
+    await db.flush()
+    return True
 
 
 async def _merge_episode_media(
