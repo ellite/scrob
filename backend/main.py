@@ -22,7 +22,7 @@ from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
 from core.limiter import limiter
 
-from sqlalchemy import or_, select, update, delete
+from sqlalchemy import or_, select, update, delete, func
 from models.sync import SyncJob, SyncStatus
 from core.job_retention import prune_old_sync_jobs
 from core import tmdb
@@ -789,6 +789,9 @@ async def lifespan(app: FastAPI):
         )
         await db.execute(delete(PlaybackSession))
         await db.commit()
+        if (await db.execute(select(func.count()).select_from(User))).scalar_one() == 0:
+            from core.setup_token import announce_setup_token
+            announce_setup_token()
         try:
             await prune_old_sync_jobs(db)
         except Exception:

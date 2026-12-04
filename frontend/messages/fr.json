@@ -1294,6 +1294,8 @@
   "register_check_inbox_body": "Nous avons envoyé un lien d’activation à votre adresse e-mail.<br />Cliquez sur ce lien pour confirmer votre compte et vous connecter.",
   "auth_email": "E-mail",
   "auth_confirm_password": "Confirmer le mot de passe",
+  "auth_setup_token": "Jeton d'installation",
+  "auth_setup_token_hint": "Cette instance n'a encore aucun compte. Saisissez le jeton d'installation affiché dans le journal du serveur (ou le SETUP_TOKEN que vous avez configuré) pour créer le compte administrateur ou restaurer une sauvegarde.",
   "register_create_account": "Créer le compte",
   "register_have_account": "Vous avez déjà un compte ? {link}",
   "forgot_page_title": "Mot de passe oublié",

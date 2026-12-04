@@ -1294,6 +1294,8 @@
   "register_check_inbox_body": "Enviámos uma ligação de ativação para o seu endereço de email.<br />Clique na ligação para confirmar a sua conta e iniciar sessão.",
   "auth_email": "Email",
   "auth_confirm_password": "Confirmar palavra-passe",
+  "auth_setup_token": "Token de configuração",
+  "auth_setup_token_hint": "Esta instância ainda não tem contas. Introduza o token de configuração mostrado no registo do servidor (ou o SETUP_TOKEN que configurou) para criar a conta de administrador ou restaurar uma cópia de segurança.",
   "register_create_account": "Criar conta",
   "register_have_account": "Já tem conta? {link}",
   "forgot_page_title": "Esqueci-me da palavra-passe",

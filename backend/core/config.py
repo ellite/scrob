@@ -101,6 +101,9 @@ class Settings(BaseSettings):
 
     enable_registrations: bool = False
     registration_max_allowed_users: int = 0
+    # Token needed to create the first (admin) account or restore a backup on
+    # an empty instance (#81). Unset: one is generated and printed to the log.
+    setup_token: Optional[str] = None
 
     # Trakt.tv
     trakt_client_id: Optional[str] = None

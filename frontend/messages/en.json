@@ -1294,6 +1294,8 @@
   "register_check_inbox_body": "We've sent an activation link to your email address.<br />Click the link to confirm your account and sign in.",
   "auth_email": "Email",
   "auth_confirm_password": "Confirm Password",
+  "auth_setup_token": "Setup token",
+  "auth_setup_token_hint": "This instance has no accounts yet. Enter the setup token printed in the server log (or the SETUP_TOKEN you configured) to create the admin account or restore a backup.",
   "register_create_account": "Create Account",
   "register_have_account": "Already have an account? {link}",
   "forgot_page_title": "Forgot Password",

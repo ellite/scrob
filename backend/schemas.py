@@ -15,6 +15,8 @@ class UserBase(BaseModel):
 
 class UserCreate(UserBase):
     password: str
+    # Required only while the instance has no users (#81).
+    setup_token: Optional[str] = None
 
 class User(UserBase):
     # Overrides UserBase's EmailStr - this is a response model, serializing

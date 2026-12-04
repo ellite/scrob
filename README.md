@@ -295,7 +295,8 @@ Database migrations run automatically on startup - no manual steps required.
 |---|---|---|
 | `SECRET_KEY` | - | **Required.** JWT signing key. Generate with `openssl rand -hex 32`. |
 | `DATABASE_URL` | - | **Required** (standard image). PostgreSQL connection string (`postgresql+asyncpg://...`). Optional on the omnibus image - if omitted, the embedded database is used. |
-| `ENABLE_REGISTRATIONS` | `false` | Allow new users to register. The first user can always register regardless of this setting. |
+| `ENABLE_REGISTRATIONS` | `false` | Allow new users to register. The first user can always register regardless of this setting, using the setup token (see `SETUP_TOKEN`). |
+| `SETUP_TOKEN` | *(generated)* | Token required to create the first (admin) account or restore a backup while the instance has no users. When unset, one is generated, printed to the server log and stored in `DATA_DIR/setup-token` until the first account exists. |
 | `REGISTRATION_MAX_ALLOWED_USERS` | `0` | Maximum number of registered users. `0` = unlimited. |
 | `SESSION_REMEMBER_DAYS` | `30` | How long a login lasts when **Stay logged in** is ticked on the login page, for password and SSO logins. Without it a login lasts 7 days. |
 | `LIST_IMPORT_MAX_ITEMS` | `10000` | Maximum number of items imported from a TMDB, TVDB, IMDb or MDBList list. Imports run in the background; a list longer than this is cut off and the import dialog says so. |
@@ -694,7 +695,7 @@ OIDC_AUTO_CREATE_USERS: "true"
 ### Notes
 
 - Setting `OIDC_DISCOVERY_URL` (or both `OIDC_ISSUER` and `OIDC_JWKS_URL`) enables `id_token` signature verification and `(issuer, sub)` identity binding. Without them, Scrob matches users by the `OIDC_IDENTIFIER_FIELD` userinfo claim and logs a warning on first login.
-- The first account created on an empty Scrob instance becomes admin, whether that happens via local registration or SSO. Group and role claims from the IdP are ignored.
+- The first account created on an empty Scrob instance becomes admin, whether that happens via local registration or SSO. Local registration needs the setup token (see `SETUP_TOKEN`); SSO relies on your IdP to decide who may sign in. Group and role claims from the IdP are ignored.
 
 ## Email Validation & SMTP
 

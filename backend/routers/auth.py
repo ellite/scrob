@@ -36,6 +36,7 @@ from core.email import send_activation_email, send_email_change_email, send_pass
 from core.url_validator import validate_service_url
 from core.limiter import limiter
 from core.backup import restore_backup
+from core.setup_token import verify_setup_token, discard_setup_token
 from core.nuvio import NuvioAPIError, parse_profile_id
 import schemas
 from dependencies import get_current_user, oauth2_scheme, DEVICE_TOKEN_TYPE
@@ -105,8 +106,10 @@ async def _registration_allowed(db: AsyncSession) -> bool:
 @router.get("/registration-status")
 async def registration_status(db: AsyncSession = Depends(get_db)):
     allowed = await _registration_allowed(db)
+    has_users = (await db.execute(select(func.count()).select_from(User))).scalar_one() > 0
     return {
         "enabled": allowed,
+        "setup_token_required": not has_users,
         "smtp_configured": bool(app_settings.smtp_address),
     }
 
@@ -201,6 +204,14 @@ async def register(request: Request, user_in: schemas.UserCreate, db: AsyncSessi
     count_result = await db.execute(select(func.count()).select_from(User))
     is_first_user = count_result.scalar_one() == 0
 
+    # The first account becomes admin, so claiming an empty instance needs
+    # the setup token from the server log or SETUP_TOKEN (#81).
+    if is_first_user and not verify_setup_token(user_in.setup_token):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="A valid setup token is required to create the first account. Find it in the server log.",
+        )
+
     email_confirmed = not app_settings.require_email_validation
     new_user = User(
         email=user_in.email,
@@ -233,6 +244,8 @@ async def register(request: Request, user_in: schemas.UserCreate, db: AsyncSessi
         await db.commit()
         await db.refresh(new_user, attribute_names=["profile"])
 
+    if is_first_user:
+        discard_setup_token()
     return new_user
 
 def _session_claims(remember: bool) -> Optional[dict]:
@@ -369,11 +382,20 @@ async def has_users(db: AsyncSession = Depends(get_db)):
 @router.post("/bootstrap-restore")
 async def bootstrap_restore(
     file: UploadFile = File(...),
+    setup_token: Optional[str] = Form(None),
     db: AsyncSession = Depends(get_db),
 ):
     count_result = await db.execute(select(func.count()).select_from(User))
     if count_result.scalar_one() > 0:
         raise HTTPException(status_code=403, detail="Bootstrap restore is only available when no users exist.")
+
+    # A restored backup brings its own admin accounts, so it needs the same
+    # setup token as claiming the instance by registering (#81).
+    if not verify_setup_token(setup_token):
+        raise HTTPException(
+            status_code=403,
+            detail="A valid setup token is required to restore a backup. Find it in the server log.",
+        )
 
     if not (file.filename or "").endswith(".bak"):
         raise HTTPException(status_code=400, detail="Only .bak backup files are accepted.")
@@ -389,6 +411,7 @@ async def bootstrap_restore(
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
+    discard_setup_token()
     return {"status": "restored"}
 
 
