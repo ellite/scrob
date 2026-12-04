@@ -2300,11 +2300,17 @@ _IN_LIST_CHECKS = {
     "in": lambda i: bool(i.get("in_lists")),
     "out": lambda i: not i.get("in_lists"),
 }
+# dropped = in|out: titles you dropped, e.g. to keep them out of Explore (#532).
+_DROPPED_CHECKS = {
+    "in": lambda i: bool(i.get("dropped")),
+    "out": lambda i: not i.get("dropped"),
+}
 
 
 def _apply_local_filters(
     items: list[dict], collection: list[str], watch: list[str], arr: list[str], year: list[int] | None = None,
     in_list: list[str] | None = None, my_rating: list[int] | None = None,
+    dropped: list[str] | None = None,
 ) -> list[dict]:
     """Local-only filters get_tmdb_list applies after TMDB enrichment.
 
@@ -2319,7 +2325,10 @@ def _apply_local_filters(
     no check, so a category made up entirely of unrecognized values is a
     no-op rather than matching nothing.
     """
-    for values, checks in ((collection, _COLLECTION_CHECKS), (watch, _WATCH_CHECKS), (arr, _ARR_CHECKS), (in_list or [], _IN_LIST_CHECKS)):
+    for values, checks in (
+        (collection, _COLLECTION_CHECKS), (watch, _WATCH_CHECKS), (arr, _ARR_CHECKS),
+        (in_list or [], _IN_LIST_CHECKS), (dropped or [], _DROPPED_CHECKS),
+    ):
         if not values:
             continue
         active = [checks[v] for v in values if v in checks]
@@ -2395,6 +2404,8 @@ async def get_tmdb_list(
     # in_list = in|out: membership of any of the user's lists (#255).
     in_list: list[str] = Query(default=[]),
     my_rating: list[MyRatingValue] = Query(default=[]),
+    # dropped = in|out: titles you dropped (#532).
+    dropped: list[str] = Query(default=[]),
     db: AsyncSession = Depends(get_db),
     current_user: User | None = Depends(get_optional_user_or_api_key),
 ):
@@ -2409,7 +2420,7 @@ async def get_tmdb_list(
             raise HTTPException(status_code=401, detail="Not authenticated")
         tmdb_key = gs.tmdb_api_key
         # No personal library/watch history to filter on without a user.
-        collection, watch, arr, my_rating = [], [], [], []
+        collection, watch, arr, my_rating, dropped = [], [], [], [], []
     else:
         tmdb_key = await get_user_tmdb_key(db, current_user.id)
 
@@ -2538,7 +2549,12 @@ async def get_tmdb_list(
 
         excluded_languages = _expand_excluded_languages(exclude_language)
 
-        if not (collection or watch or arr or year or in_list or excluded_languages or my_rating):
+        dropped_ids: set[int] = set()
+        if dropped and current_user is not None:
+            dropped_movies, dropped_shows = await _dropped_tmdb_ids(db, current_user.id)
+            dropped_ids = dropped_movies if type == MediaType.movie else dropped_shows
+
+        if not (collection or watch or arr or year or in_list or excluded_languages or my_rating or dropped):
             data = await _fetch_tmdb_page(page)
             enriched = await _build_enriched(data.get("results", []))
             return {
@@ -2582,7 +2598,9 @@ async def get_tmdb_list(
                 ]
             if batch_results:
                 enriched = await _build_enriched(batch_results)
-                matched.extend(_apply_local_filters(enriched, collection, watch, arr, year, in_list, my_rating))
+                for item in enriched:
+                    item["dropped"] = item.get("tmdb_id") in dropped_ids
+                matched.extend(_apply_local_filters(enriched, collection, watch, arr, year, in_list, my_rating, dropped))
             scan_page = batch_end + 1
             if total_tmdb_pages is not None and scan_page > total_tmdb_pages:
                 break
