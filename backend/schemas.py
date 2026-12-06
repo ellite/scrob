@@ -232,6 +232,7 @@ class UserSettings(BaseModel):
     bingebase_scrobble: Optional[bool] = None
     bingebase_push_watched: Optional[bool] = None
     bingebase_push_ratings: Optional[bool] = None
+    bingebase_auto_push_interval: Optional[float] = Field(default=None, ge=0.25)
 
     preferences: Optional[dict] = None
     blur_explicit: Optional[bool] = None

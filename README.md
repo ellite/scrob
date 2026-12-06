@@ -15,6 +15,12 @@
 
 Scrob syncs your libraries from **Jellyfin**, **Plex**, **Emby**, **Nuvio**, **ARVIO**, and **Stremio**, tracks your watch history, ratings, and personal lists, and can push watched activity back to connected providers - all from a clean, app-like web interface that installs as a PWA on any device.
 
+## Scheduled Bingebase history pushes
+
+In **Connections → Media Trackers → Bingebase**, configure a webhook URL, enable watched-history pushes, choose a push interval, and save. Scheduling is disabled by default; intervals range from 15 minutes to 48 hours. Bingebase is push-only. Each scheduled run sends the watched history, just like the manual push action.
+
+History pushes work independently of the live-scrobbling toggle. Jobs record submitted, succeeded and failed item counts; a run where every item fails is marked failed. Webhook delivery errors do not interrupt playback scrobbling. Existing active Bingebase jobs prevent overlapping scheduled runs.
+
 ## Table of Contents
 
 - [Features](#features)
