@@ -2434,5 +2434,51 @@
   "list_auto_remove_restore": "Restore",
   "list_auto_remove_restore_last_run": "Restore all from last run",
   "list_auto_remove_restore_error": "Could not restore.",
-  "list_auto_remove_restore_skipped": "Some items were already on their list or the list no longer exists."
+  "list_auto_remove_restore_skipped": "Some items were already on their list or the list no longer exists.",
+  "list_select": "Select",
+  "list_select_done": "Done",
+  "list_selected_count": [
+    {
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
+      "match": {
+        "countPlural=one": "{count} selected",
+        "countPlural=other": "{count} selected",
+        "countPlural=*": "{count} selected"
+      }
+    }
+  ],
+  "list_select_all": "Select all",
+  "list_copy_to": "Copy to…",
+  "list_move_to": "Move to…",
+  "list_bulk_remove_confirm_title": [
+    {
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
+      "match": {
+        "countPlural=one": "Remove {count} item from this list?",
+        "countPlural=other": "Remove {count} items from this list?",
+        "countPlural=*": "Remove {count} items from this list?"
+      }
+    }
+  ],
+  "list_bulk_remove_confirm_body": "This removes them from this list only.",
+  "list_no_other_lists": "You have no other lists yet.",
+  "list_bulk_removed": "Removed: {count}",
+  "list_bulk_copied": "Copied: {count}",
+  "list_bulk_moved": "Moved: {count}",
+  "list_bulk_already": "Already in that list: {count}",
+  "list_bulk_skipped": "No longer on this list: {count}",
+  "list_bulk_nothing": "Nothing changed",
+  "list_bulk_failed_after": "{done}; then failed: {error}"
 }

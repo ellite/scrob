@@ -11,6 +11,7 @@ import base64
 import hashlib
 import logging
 import secrets
+import time
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -629,26 +630,42 @@ async def get_watchlist(client_id: str, access_token: str) -> list[dict]:
     return movies + shows
 
 
-async def add_to_watchlist(client_id: str, access_token: str, media_type: str, tmdb_id: int) -> None:
-    """Add a movie or show to the user's watchlist. media_type must be 'movies' or 'shows'."""
-    async with httpx.AsyncClient(timeout=TIMEOUT) as client:
-        resp = await client.post(
-            f"{TRAKT_BASE}/sync/watchlist",
-            json={media_type: [{"ids": {"tmdb": tmdb_id}}]},
-            headers=_headers(client_id, access_token),
-        )
-        resp.raise_for_status()
+# Trakt allows about one authenticated POST per second. List and watchlist
+# edits are spaced that far apart (a bulk move is an add plus a remove) and a
+# 429 is retried once after Retry-After, because a failed removal would come
+# back with the next list pull.
+ITEMS_POST_INTERVAL = 1.0
+RETRY_AFTER_DEFAULT = 1.0
+RETRY_AFTER_CAP = 10.0
+_last_items_post = 0.0
 
 
-async def remove_from_watchlist(client_id: str, access_token: str, media_type: str, tmdb_id: int) -> None:
-    """Remove a movie or show from the user's watchlist. media_type must be 'movies' or 'shows'."""
-    async with httpx.AsyncClient(timeout=TIMEOUT) as client:
-        resp = await client.post(
-            f"{TRAKT_BASE}/sync/watchlist/remove",
-            json={media_type: [{"ids": {"tmdb": tmdb_id}}]},
-            headers=_headers(client_id, access_token),
-        )
-        resp.raise_for_status()
+def _retry_after_seconds(resp: httpx.Response) -> float:
+    """Seconds to wait before retrying a 429: Retry-After, else 1, at most 10."""
+    try:
+        seconds = float(resp.headers.get("Retry-After", RETRY_AFTER_DEFAULT))
+    except ValueError:
+        seconds = RETRY_AFTER_DEFAULT
+    return max(0.0, min(seconds, RETRY_AFTER_CAP))
+
+
+async def _post_items(client_id: str, access_token: str, path: str, items: dict[str, list[dict]]) -> dict:
+    """POST an items body to a watchlist/list endpoint (see ITEMS_POST_INTERVAL);
+    raises on an error that the one retry didn't fix."""
+    global _last_items_post
+    wait = ITEMS_POST_INTERVAL - (time.monotonic() - _last_items_post)
+    if wait > 0:
+        await asyncio.sleep(wait)
+    try:
+        async with httpx.AsyncClient(timeout=TIMEOUT) as client:
+            resp = await client.post(f"{TRAKT_BASE}{path}", json=items, headers=_headers(client_id, access_token))
+            if resp.status_code == 429:
+                await asyncio.sleep(_retry_after_seconds(resp))
+                resp = await client.post(f"{TRAKT_BASE}{path}", json=items, headers=_headers(client_id, access_token))
+    finally:
+        _last_items_post = time.monotonic()
+    resp.raise_for_status()
+    return resp.json() if resp.content else {}
 
 
 async def update_watchlist(
@@ -658,59 +675,17 @@ async def update_watchlist(
     {"movies": [{"ids": {"tmdb": 1}}], "shows": [...]}. Returns Trakt's
     response, whose "not_found" lists the items it couldn't match."""
     path = "/sync/watchlist/remove" if remove else "/sync/watchlist"
-    async with httpx.AsyncClient(timeout=TIMEOUT) as client:
-        resp = await client.post(f"{TRAKT_BASE}{path}", json=items, headers=_headers(client_id, access_token))
-        resp.raise_for_status()
-        return resp.json() if resp.content else {}
+    return await _post_items(client_id, access_token, path, items)
 
 
-async def add_to_list(client_id: str, access_token: str, list_slug: str, media_type: str, tmdb_id: int) -> None:
-    """Add a movie or show to a Trakt list.
-
-    media_type must be 'movies' or 'shows'.
-    """
-    async with httpx.AsyncClient(timeout=TIMEOUT) as client:
-        resp = await client.post(
-            f"{TRAKT_BASE}/users/me/lists/{list_slug}/items",
-            json={media_type: [{"ids": {"tmdb": tmdb_id}}]},
-            headers=_headers(client_id, access_token),
-        )
-        resp.raise_for_status()
-
-
-async def remove_from_list(client_id: str, access_token: str, list_slug: str, media_type: str, tmdb_id: int) -> None:
-    """Remove a movie or show from a Trakt list.
-
-    media_type must be 'movies' or 'shows'.
-    """
-    async with httpx.AsyncClient(timeout=TIMEOUT) as client:
-        resp = await client.post(
-            f"{TRAKT_BASE}/users/me/lists/{list_slug}/items/remove",
-            json={media_type: [{"ids": {"tmdb": tmdb_id}}]},
-            headers=_headers(client_id, access_token),
-        )
-
-
-async def add_season_to_list(client_id: str, access_token: str, list_slug: str, season_tmdb_id: int) -> None:
-    """Add a season to a Trakt list, keyed by the season's own TMDB id (distinct
-    from its parent show's TMDB id) - same body shape set_ratings_batch uses."""
-    async with httpx.AsyncClient(timeout=TIMEOUT) as client:
-        resp = await client.post(
-            f"{TRAKT_BASE}/users/me/lists/{list_slug}/items",
-            json={"seasons": [{"ids": {"tmdb": season_tmdb_id}}]},
-            headers=_headers(client_id, access_token),
-        )
-        resp.raise_for_status()
-
-
-async def remove_season_from_list(client_id: str, access_token: str, list_slug: str, season_tmdb_id: int) -> None:
-    """Remove a season from a Trakt list, keyed by the season's own TMDB id."""
-    async with httpx.AsyncClient(timeout=TIMEOUT) as client:
-        resp = await client.post(
-            f"{TRAKT_BASE}/users/me/lists/{list_slug}/items/remove",
-            json={"seasons": [{"ids": {"tmdb": season_tmdb_id}}]},
-            headers=_headers(client_id, access_token),
-        )
+async def update_list(
+    client_id: str, access_token: str, list_slug: str, items: dict[str, list[dict]], *, remove: bool = False,
+) -> dict:
+    """Add (or remove) many movies/shows/seasons on a Trakt list in one call -
+    same items shape and return value as update_watchlist. A season is keyed
+    by its own TMDB id ({"seasons": [{"ids": {"tmdb": 3572}}]}), not its show's."""
+    path = f"/users/me/lists/{list_slug}/items" + ("/remove" if remove else "")
+    return await _post_items(client_id, access_token, path, items)
 
 
 async def set_show_rating(
