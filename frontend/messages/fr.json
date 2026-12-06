@@ -1343,6 +1343,7 @@
       ],
       "match": {
         "scope=write": "En approuvant, cette application pourra consulter et modifier votre historique de visionnage, vos notes et vos listes. Elle ne pourra pas modifier votre mot de passe, votre adresse e-mail ni vos paramètres de sécurité.",
+        "scope=read": "En approuvant, cette application pourra consulter votre historique de visionnage, vos notes et vos listes, sans rien pouvoir y changer. Elle ne pourra pas modifier votre mot de passe, votre adresse e-mail ni vos paramètres de sécurité.",
         "scope=*": "En approuvant, cette application pourra utiliser la permission « {scope} » sur votre compte. Elle ne pourra pas modifier votre mot de passe, votre adresse e-mail ni vos paramètres de sécurité."
       }
     }

@@ -1343,6 +1343,7 @@
       ],
       "match": {
         "scope=write": "Ao aprovar, esta aplicação pode ver e alterar o seu histórico de visualização, classificações e listas. Não poderá alterar a sua palavra-passe, email nem definições de segurança.",
+        "scope=read": "Ao aprovar, esta aplicação pode ver o seu histórico de visualização, classificações e listas, mas não pode alterar nada. Não poderá alterar a sua palavra-passe, email nem definições de segurança.",
         "scope=*": "Ao aprovar, esta aplicação pode usar o âmbito «{scope}» na sua conta. Não poderá alterar a sua palavra-passe, email nem definições de segurança."
       }
     }
