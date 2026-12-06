@@ -6,6 +6,7 @@ import PosterFallback from "./PosterFallback.astro";
 import { episodeHref } from "../lib/episodeHref";
 import { episodeCode } from "../lib/media-format";
 import { m } from "../paraglide/messages.js";
+import { canRateFromCard, cardRateHeader } from "../lib/cardRateHeader";
 
 interface Props {
   item: MediaItem;
@@ -34,6 +35,11 @@ const watched = item.watched ?? false;
 const inLists = item.in_lists ?? [];
 const inLibrary = item.in_library ?? false;
 const collectionPct = item.collection_pct ?? (inLibrary ? 100 : 0);
+// Rate button on the card; only a linked episode has the ids the rating needs.
+const rateable = !!Astro.locals.user && !!href && canRateFromCard(item);
+const rateHeader = rateable
+  ? cardRateHeader(item, sxe, tmdbImageUrl(item.show_poster_path ?? item.poster_path, "w185"))
+  : null;
 ---
 
 <div
@@ -47,6 +53,9 @@ const collectionPct = item.collection_pct ?? (inLibrary ? 100 : 0);
   data-season={item.season_number != null ? String(item.season_number) : ""}
   data-episode-number={item.episode_number != null ? String(item.episode_number) : ""}
   data-air-date={item.release_date ?? ""}
+  data-rate-title={rateHeader?.title}
+  data-rate-subtitle={rateHeader?.subtitle}
+  data-rate-poster={rateHeader?.poster}
 >
   {href ? (
     <a href={href} class="block">
@@ -124,6 +133,8 @@ const collectionPct = item.collection_pct ?? (inLibrary ? 100 : 0);
     collectionPct={collectionPct}
     watchPct={watched ? 100 : 0}
     isSeries={isSeries}
+    rateable={rateable}
+    userRating={item.user_rating ?? null}
   />
 
   <!-- Info -->

@@ -1009,7 +1009,8 @@ import { spoilerClasses } from "../lib/spoilers";
   <script>
     // ── Card action bar ────────────────────────────────────────────────────────
     import { m } from '../paraglide/messages.js';
-    import { formatDateTime, formatRating } from '../lib/format';
+    import { formatDateTime, formatNumber, formatRating } from '../lib/format';
+    import { applyRateButtonState } from '../lib/cardRateHeader';
 
     const API = '/api/proxy';
     const TOKEN = () => (window as any).__AUTH_TOKEN__ ?? '';
@@ -1194,6 +1195,22 @@ import { spoilerClasses } from "../lib/spoilers";
 
     // Local media id - the only handle a TVDB-only episode has (no tmdb_id).
     let _ratingMediaId = '';
+    // Shows a set (value) or removed (null) rating on the Rate button that
+    // opened the popover - the detail page's or a card's compact one - and on
+    // the card's "your rating" poster badge, so it's visible without a reload.
+    function setRateButtonState(btn: HTMLElement, value: number | null) {
+      if (value == null) {
+        applyRateButtonState(btn, null, { label: m.rating_rate(), title: m.rating_rate_this(), badge: '' });
+        return;
+      }
+      const label = formatRating(value);
+      applyRateButtonState(btn, value, {
+        label,
+        title: m.rating_your_rating_value({ rating: label }),
+        badge: formatNumber(value, { maximumFractionDigits: 1 }),
+      });
+    }
+
     function openRatingPopover(
       btn: HTMLElement | null,
       tmdbId: string,
@@ -1264,23 +1281,7 @@ import { spoilerClasses } from "../lib/spoilers";
             if (seasonNumber !== null) ratingBody.season_number = seasonNumber;
             if (seasonNumber !== null && nonAiredOrder(episodeOrder)) ratingBody.episode_order = episodeOrder;
             await apiFetch('/ratings', 'POST', ratingBody);
-            if (btn) {
-              btn.dataset.userRating = String(i);
-              btn.dataset.state = 'active';
-              btn.classList.remove('bg-zinc-800', 'text-zinc-500', 'hover:bg-amber-500/10', 'hover:text-amber-400');
-              btn.classList.add('bg-amber-500/20', 'text-amber-400', 'hover:bg-amber-500/40');
-              btn.querySelector('svg')!.setAttribute('fill', 'currentColor');
-              const rateSpans = btn.querySelectorAll('span');
-              rateSpans[0]!.textContent = formatRating(i);
-              let mobileRateSpan = rateSpans[1];
-              if (!mobileRateSpan) {
-                mobileRateSpan = document.createElement('span');
-                mobileRateSpan.className = 'md:hidden text-[9px] font-bold leading-none';
-                btn.appendChild(mobileRateSpan);
-              }
-              mobileRateSpan.textContent = formatRating(i);
-              btn.title = m.rating_your_rating_value({ rating: formatRating(i) });
-            }
+            if (btn) setRateButtonState(btn, i);
             closeRatingPopover();
           } catch { /* ignore */ }
         });
@@ -1304,17 +1305,7 @@ import { spoilerClasses } from "../lib/spoilers";
           const orderQuery = seasonNumber !== null && nonAiredOrder(episodeOrder) ? '&episode_order=' + encodeURIComponent(episodeOrder) : '';
           const idQuery = tmdbId ? `${tvdbOnly ? 'tvdb_id' : 'tmdb_id'}=${tmdbId}` : `media_id=${_ratingMediaId}`;
           await apiFetch(`/ratings?${idQuery}&media_type=${mediaType}${seasonQuery}${orderQuery}`, 'DELETE');
-          if (btn) {
-            btn.dataset.userRating = '';
-            btn.dataset.state = 'inactive';
-            btn.classList.remove('bg-amber-500/20', 'text-amber-400', 'hover:bg-amber-500/40');
-            btn.classList.add('bg-zinc-800', 'text-zinc-500', 'hover:bg-amber-500/10', 'hover:text-amber-400');
-            btn.querySelector('svg')!.setAttribute('fill', 'none');
-            const rateSpans = btn.querySelectorAll('span');
-            rateSpans[0]!.textContent = m.rating_rate();
-            rateSpans[1]?.remove();
-            btn.title = m.rating_rate_this();
-          }
+          if (btn) setRateButtonState(btn, null);
           closeRatingPopover();
         } catch { /* ignore */ }
       };
