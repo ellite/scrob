@@ -19,7 +19,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 
-from models.base import CollectionSource, PrivacyLevel
+from models.base import CollectionSource, MediaType, PrivacyLevel
 from models.collection import Collection, CollectionFile
 from models.comments import Comment
 from models.connections import MediaServerConnection
@@ -29,6 +29,8 @@ from models.media import Media
 from models.ratings import Rating, RatingChanges
 from models.scrobble_connection import ScrobbleConnection
 from models.show import Show
+from core.enrichment import create_media_safely, get_or_create_tvdb_series_media
+from core.identity import find_media, find_show
 from core.native_watchlist import get_or_create_watchlist
 from core.rewatch import record_rewatch_progress
 from core.watch_dedup import get_dedup_window_minutes, is_duplicate_watch_time, load_existing_watch_times
@@ -219,6 +221,91 @@ def _parse_collected_at(entry: dict) -> datetime | None:
         return None
 
 
+# ── TheTVDB-only shows ───────────────────────────────────────────────
+# A show created from TheTVDB with no TMDB counterpart is exported with
+# ids {"tmdb": null, "tvdb": ...}. The TMDB-keyed helpers in routers/trakt.py
+# can't resolve it, and its season/episode numbers are TheTVDB's, so it is
+# restored from the export itself instead of being skipped.
+
+def _tvdb_only_show_id(entry: dict) -> int | None:
+    ids = (entry.get("show") or {}).get("ids") or {}
+    tvdb_id = ids.get("tvdb")
+    if ids.get("tmdb") or not isinstance(tvdb_id, int) or tvdb_id <= 0:
+        return None
+    return tvdb_id
+
+
+async def _get_or_create_tvdb_only_show(db: AsyncSession, entry: dict) -> Show | None:
+    tvdb_id = _tvdb_only_show_id(entry)
+    if tvdb_id is None:
+        return None
+    show = await find_show(db, tvdb_id=tvdb_id)
+    if show:
+        return show
+    # Metadata (poster, overview, seasons) is backfilled from TheTVDB by the
+    # show page and the daily TVDB refresh, which picks shows by this source.
+    show = Show(
+        tvdb_id=tvdb_id, tmdb_id=None, canonical_source="tvdb",
+        title=((entry.get("show") or {}).get("title") or f"TVDB #{tvdb_id}")[:500],
+        tmdb_data={"source": "tvdb"},
+    )
+    db.add(show)
+    await db.flush()
+    return show
+
+
+async def _get_or_create_tvdb_only_series_media(
+    db: AsyncSession, entry: dict, api_key: str | None, *, season_rating: bool = False
+) -> Media | None:
+    show = await _get_or_create_tvdb_only_show(db, entry)
+    if not show:
+        return None
+    if season_rating and show.canonical_source != "tvdb":
+        # The exported season number is TheTVDB's; this instance numbers by TMDB.
+        return None
+    if show.tmdb_id:
+        # This instance knows the show on TMDB too - use its TMDB series row.
+        from routers.trakt import _get_or_create_series_media
+        return await _get_or_create_series_media(db, show.tmdb_id, show.title, api_key)
+    return await get_or_create_tvdb_series_media(db, show.tvdb_id)
+
+
+async def _get_or_create_tvdb_only_episode_media(db: AsyncSession, entry: dict) -> Media | None:
+    ep_data = entry.get("episode") or {}
+    season_number, episode_number = ep_data.get("season"), ep_data.get("number")
+    episode_tvdb_id = (ep_data.get("ids") or {}).get("tvdb")
+    if not isinstance(episode_tvdb_id, int) or episode_tvdb_id <= 0:
+        episode_tvdb_id = None
+    if not isinstance(season_number, int) or not isinstance(episode_number, int):
+        return None
+    show = await _get_or_create_tvdb_only_show(db, entry)
+    if not show:
+        return None
+    if episode_tvdb_id:
+        media = await find_media(db, MediaType.episode, tvdb_id=episode_tvdb_id)
+        if media:
+            return media if media.show_id == show.id else None
+    if show.canonical_source != "tvdb":
+        # This instance numbers the show by TMDB; TheTVDB's season/episode
+        # numbers from the export could point at a different episode here.
+        return None
+    media = (await db.execute(
+        select(Media).where(
+            Media.media_type == MediaType.episode, Media.show_id == show.id,
+            Media.season_number == season_number, Media.episode_number == episode_number,
+        ).order_by(Media.id)
+    )).scalars().first()
+    if media:
+        return media if media.tvdb_id is None or episode_tvdb_id is None or media.tvdb_id == episode_tvdb_id else None
+    media, _created = await create_media_safely(
+        db, None, MediaType.episode,
+        tvdb_id=episode_tvdb_id, show_id=show.id,
+        season_number=season_number, episode_number=episode_number,
+        title=(ep_data.get("title") or f"Episode {episode_number}")[:500],
+    )
+    return media
+
+
 async def apply_scrob_import(
     db: AsyncSession,
     job_id: int,
@@ -335,23 +422,31 @@ async def apply_scrob_import(
         shows_by_tmdb: dict[int, Show] = {}
         for entry in data.history_episodes:
             show_tmdb_id = entry.get("show", {}).get("ids", {}).get("tmdb")
+            show_tvdb_id = _tvdb_only_show_id(entry)
             ep_data = entry.get("episode", {})
             season_number, episode_number = ep_data.get("season"), ep_data.get("number")
             try:
-                if not show_tmdb_id or season_number is None or episode_number is None:
+                if not (show_tmdb_id or show_tvdb_id) or season_number is None or episode_number is None:
                     stats["skipped"] += 1
                     continue
                 try:
                     async with db.begin_nested():
-                        show = shows_by_tmdb.get(show_tmdb_id)
-                        if not show:
-                            show = await _get_or_create_show(db, show_tmdb_id, entry.get("show", {}).get("title", ""), api_key)
-                            if show:
-                                shows_by_tmdb[show_tmdb_id] = show
-                        if not show:
-                            stats["errors"] += 1
-                            continue
-                        media = await _get_or_create_episode_media(db, show.id, show_tmdb_id, season_number, episode_number, api_key, season_cache)
+                        if show_tvdb_id:
+                            media = await _get_or_create_tvdb_only_episode_media(db, entry)
+                            if not media:
+                                # Can't be placed safely here (see the helper) - not a failure.
+                                stats["skipped"] += 1
+                                continue
+                        else:
+                            show = shows_by_tmdb.get(show_tmdb_id)
+                            if not show:
+                                show = await _get_or_create_show(db, show_tmdb_id, entry.get("show", {}).get("title", ""), api_key)
+                                if show:
+                                    shows_by_tmdb[show_tmdb_id] = show
+                            if not show:
+                                stats["errors"] += 1
+                                continue
+                            media = await _get_or_create_episode_media(db, show.id, show_tmdb_id, season_number, episode_number, api_key, season_cache)
                         if not media:
                             stats["errors"] += 1
                             continue
@@ -366,7 +461,7 @@ async def apply_scrob_import(
                         else:
                             stats["skipped"] += 1
                 except Exception:
-                    logger.exception("Error importing history episode show_tmdb=%s S%sE%s", show_tmdb_id, season_number, episode_number)
+                    logger.exception("Error importing history episode show_tmdb=%s show_tvdb=%s S%sE%s", show_tmdb_id, show_tvdb_id, season_number, episode_number)
                     stats["errors"] += 1
             finally:
                 await _tick()
@@ -390,6 +485,9 @@ async def apply_scrob_import(
                                 tmdb_id = entry.get("movie", {}).get("ids", {}).get("tmdb")
                                 if tmdb_id:
                                     media = await _get_or_create_movie_media(db, tmdb_id, entry.get("movie", {}).get("title", ""), api_key)
+                            elif kind in ("shows", "seasons") and _tvdb_only_show_id(entry):
+                                season_number = entry.get("season", {}).get("number") if kind == "seasons" else None
+                                media = await _get_or_create_tvdb_only_series_media(db, entry, api_key, season_rating=kind == "seasons")
                             elif kind == "shows":
                                 tmdb_id = entry.get("show", {}).get("ids", {}).get("tmdb")
                                 if tmdb_id:
@@ -399,6 +497,8 @@ async def apply_scrob_import(
                                 season_number = entry.get("season", {}).get("number")
                                 if tmdb_id:
                                     media = await _get_or_create_series_media(db, tmdb_id, entry.get("show", {}).get("title", ""), api_key)
+                            elif kind == "episodes" and _tvdb_only_show_id(entry):
+                                media = await _get_or_create_tvdb_only_episode_media(db, entry)
                             elif kind == "episodes":
                                 show_tmdb_id = entry.get("show", {}).get("ids", {}).get("tmdb")
                                 ep_data = entry.get("episode", {})
@@ -437,7 +537,7 @@ async def apply_scrob_import(
             coll = Collection(user_id=user_id, media_id=media.id, added_at=collected_at)
             db.add(coll)
             await db.flush()
-            db.add(CollectionFile(collection_id=coll.id, source=CollectionSource.manual, source_id=str(media.tmdb_id)))
+            db.add(CollectionFile(collection_id=coll.id, source=CollectionSource.manual, source_id=str(media.tmdb_id or media.id)))
             return True
 
         for entry in data.collection_movies:
@@ -463,29 +563,33 @@ async def apply_scrob_import(
         shows_by_tmdb3: dict[int, Show] = {}
         for entry in data.collection_episodes:
             show_tmdb_id = entry.get("show", {}).get("ids", {}).get("tmdb")
+            show_tvdb_id = _tvdb_only_show_id(entry)
             ep_data = entry.get("episode", {})
             season_number, episode_number = ep_data.get("season"), ep_data.get("number")
             try:
-                if not show_tmdb_id or season_number is None or episode_number is None:
+                if not (show_tmdb_id or show_tvdb_id) or season_number is None or episode_number is None:
                     stats["skipped"] += 1
                     continue
                 try:
                     async with db.begin_nested():
-                        show = shows_by_tmdb3.get(show_tmdb_id)
-                        if not show:
-                            show = await _get_or_create_show(db, show_tmdb_id, entry.get("show", {}).get("title", ""), api_key)
-                            if show:
-                                shows_by_tmdb3[show_tmdb_id] = show
-                        if not show:
-                            stats["errors"] += 1
-                            continue
-                        media = await _get_or_create_episode_media(db, show.id, show_tmdb_id, season_number, episode_number, api_key, season_cache)
+                        if show_tvdb_id:
+                            media = await _get_or_create_tvdb_only_episode_media(db, entry)
+                        else:
+                            show = shows_by_tmdb3.get(show_tmdb_id)
+                            if not show:
+                                show = await _get_or_create_show(db, show_tmdb_id, entry.get("show", {}).get("title", ""), api_key)
+                                if show:
+                                    shows_by_tmdb3[show_tmdb_id] = show
+                            if not show:
+                                stats["errors"] += 1
+                                continue
+                            media = await _get_or_create_episode_media(db, show.id, show_tmdb_id, season_number, episode_number, api_key, season_cache)
                         if media and await _add_to_collection(media, _parse_collected_at(entry)):
                             stats["collected"] += 1
                         else:
                             stats["skipped"] += 1
                 except Exception:
-                    logger.exception("Error importing collected episode show_tmdb=%s S%sE%s", show_tmdb_id, season_number, episode_number)
+                    logger.exception("Error importing collected episode show_tmdb=%s show_tvdb=%s S%sE%s", show_tmdb_id, show_tvdb_id, season_number, episode_number)
                     stats["errors"] += 1
             finally:
                 await _tick()
@@ -529,6 +633,9 @@ async def apply_scrob_import(
                     return await _get_or_create_movie_media(db, tmdb_id, entry.get("movie", {}).get("title", ""), api_key)
             elif entry.get("type") == "show":
                 tmdb_id = entry.get("show", {}).get("ids", {}).get("tmdb")
+                if not tmdb_id and _tvdb_only_show_id(entry):
+                    async with db.begin_nested():
+                        return await _get_or_create_tvdb_only_series_media(db, entry, api_key)
                 if not tmdb_id:
                     return None
                 async with db.begin_nested():

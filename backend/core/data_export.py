@@ -116,6 +116,23 @@ def _show_dict(tmdb_id: int | None, title: str, release_date: str | None, tvdb_i
     return {"title": title, "year": _year(release_date), "ids": ids}
 
 
+def _series_dict(media: Media, show: Show | None) -> dict:
+    # A TheTVDB-only series row has no tmdb_id, so no Show is found by it;
+    # the row's own tvdb_id is then the only identity it has.
+    return _show_dict(
+        media.tmdb_id, media.title,
+        show.first_air_date if show else media.release_date,
+        (show.tvdb_id if show else None) or media.tvdb_id,
+    )
+
+
+def _episode_dict(media: Media) -> dict:
+    ids: dict = {"tmdb": media.tmdb_id}
+    if media.tvdb_id:
+        ids["tvdb"] = media.tvdb_id
+    return {"season": media.season_number, "number": media.episode_number, "title": media.title, "ids": ids}
+
+
 async def _shows_by_tmdb_id(db: AsyncSession, tmdb_ids: set[int]) -> dict[int, Show]:
     if not tmdb_ids:
         return {}
@@ -160,12 +177,7 @@ async def build_history(db: AsyncSession, user_id: int) -> list[dict]:
                 "watched_at": _iso(event.watched_at),
                 "action": "watch",
                 "type": "episode",
-                "episode": {
-                    "season": media.season_number,
-                    "number": media.episode_number,
-                    "title": media.title,
-                    "ids": {"tmdb": media.tmdb_id},
-                },
+                "episode": _episode_dict(media),
                 "show": _show_dict(show.tmdb_id if show else None, show.title if show else media.title, show.first_air_date if show else None, show.tvdb_id if show else None),
             })
     return entries
@@ -192,19 +204,19 @@ async def build_ratings(db: AsyncSession, user_id: int) -> dict[str, list[dict]]
             out["movies"].append({**base, "type": "movie", "movie": _movie_dict(media)})
         elif media.media_type == MediaType.series and rating.season_number is None:
             show = shows_by_tmdb.get(media.tmdb_id)
-            out["shows"].append({**base, "type": "show", "show": _show_dict(media.tmdb_id, media.title, show.first_air_date if show else None, show.tvdb_id if show else None)})
+            out["shows"].append({**base, "type": "show", "show": _series_dict(media, show)})
         elif media.media_type == MediaType.series and rating.season_number is not None:
             show = shows_by_tmdb.get(media.tmdb_id)
             out["seasons"].append({
                 **base, "type": "season",
                 "season": {"number": rating.season_number, "ids": {}},
-                "show": _show_dict(media.tmdb_id, media.title, show.first_air_date if show else None, show.tvdb_id if show else None),
+                "show": _series_dict(media, show),
             })
         elif media.media_type == MediaType.episode and media.season_number is not None and media.episode_number is not None:
             show = shows_by_id.get(media.show_id)
             out["episodes"].append({
                 **base, "type": "episode",
-                "episode": {"season": media.season_number, "number": media.episode_number, "title": media.title, "ids": {"tmdb": media.tmdb_id}},
+                "episode": _episode_dict(media),
                 "show": _show_dict(show.tmdb_id if show else None, show.title if show else media.title, show.first_air_date if show else None, show.tvdb_id if show else None),
             })
     return out
@@ -234,7 +246,7 @@ async def build_collection(db: AsyncSession, user_id: int) -> dict[str, list[dic
             show = shows_by_id.get(media.show_id)
             out["episodes"].append({
                 "type": "episode", "collected_at": collected_at, "updated_at": collected_at,
-                "episode": {"season": media.season_number, "number": media.episode_number, "title": media.title, "ids": {"tmdb": media.tmdb_id}},
+                "episode": _episode_dict(media),
                 "show": _show_dict(show.tmdb_id if show else None, show.title if show else media.title, show.first_air_date if show else None, show.tvdb_id if show else None),
             })
     return out
@@ -275,7 +287,7 @@ async def build_lists(db: AsyncSession, user_id: int) -> tuple[list[dict], list[
             elif media.media_type == MediaType.series:
                 show = shows_by_tmdb.get(media.tmdb_id)
                 entry["type"] = "show"
-                entry["show"] = _show_dict(media.tmdb_id, media.title, show.first_air_date if show else None, show.tvdb_id if show else None)
+                entry["show"] = _series_dict(media, show)
             else:
                 continue
             items.append(entry)
