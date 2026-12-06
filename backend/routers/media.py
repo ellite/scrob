@@ -286,6 +286,12 @@ async def enrich_with_state(
             if t == "movie": request_enabled_map[tid] = radarr_ready
             elif t == "series": request_enabled_map[tid] = sonarr_ready
 
+    if getattr(gs, "seerr_enabled", False):
+        from core.seerr import configured_user
+        ready = configured_user(gs, user_id) is not None
+        request_enabled_map = {item.get("tmdb_id"): ready for item in items if item.get("type") in ("movie", "series")}
+        radarr_cfg = sonarr_cfg = None
+
     # Mark items already in Radarr/Sonarr (cached bulk lists); best-effort.
     if radarr_cfg and movie_tmdb_ids:
         from core import radarr as radarr_client
@@ -321,7 +327,7 @@ async def enrich_with_state(
 
     # --- Pending/rejected request state ---
     request_status_map: dict[int, str] = {}
-    if len(items) == 1:
+    if len(items) == 1 and not getattr(gs, "seerr_enabled", False):
         item = items[0]
         tid = item.get("tmdb_id")
         t   = item.get("type")
@@ -3953,6 +3959,12 @@ async def get_request_status(
     settings = settings_q.scalar_one_or_none()
     gs = await _get_global_settings(db)
 
+    if getattr(gs, "seerr_enabled", False):
+        from core import seerr
+        if not tmdb_id or media_type not in (MediaType.movie, MediaType.series):
+            raise HTTPException(422, "Seerr requires a TMDB movie or series ID")
+        return await seerr.media_status(gs, current_user.id, media_type.value, tmdb_id)
+
     monitored = False
 
     # A TheTVDB-only show has no TMDB id at all, so its own tvdb_id must be
@@ -4128,6 +4140,8 @@ async def request_series_by_tvdb(
     )
     settings = settings_q.scalar_one_or_none()
     gs = await _get_global_settings(db)
+    if getattr(gs, "seerr_enabled", False):
+        raise HTTPException(422, "Seerr requires a TMDB ID; TVDB-only shows are not supported")
 
     sonarr_cfg = _effective_sonarr(settings, gs)
     if not sonarr_cfg:
@@ -4165,7 +4179,7 @@ async def request_media(
     tmdb_id: int,
     overrides: RequestOverrides | None = None,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user_or_api_key),
 ):
     """Request a movie (Radarr) or series (Sonarr)."""
     settings_q = await db.execute(
@@ -4173,6 +4187,13 @@ async def request_media(
     )
     settings = settings_q.scalar_one_or_none()
     gs = await _get_global_settings(db)
+
+    if getattr(gs, "seerr_enabled", False):
+        from core import seerr
+        if type not in (MediaType.movie, MediaType.series) or tmdb_id <= 0:
+            raise HTTPException(422, "Seerr requires a TMDB movie or series ID")
+        return await seerr.request_media(gs, current_user.id, type.value, tmdb_id,
+                                         overrides.seasons if overrides else None)
 
     async def _upsert_request(media_type_str: str, title: str, poster_path: str | None) -> dict:
         """Create or update a pending media request, return 202 response."""

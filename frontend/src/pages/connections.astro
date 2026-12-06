@@ -15,6 +15,10 @@ const [settings, me, connections, scrobbleConnections, seasonOverrides, deviceGr
   api.sync.getSeasonOverrides(token!).catch(() => []),
   api.auth.deviceGrants(token!).catch(() => [] as DeviceGrant[]),
 ]);
+Astro.response.headers.set("Cache-Control", "no-store");
+const [globalSettings, users] = me.is_admin
+  ? await Promise.all([api.admin.getSettings(token!), api.admin.listUsers(token!)])
+  : [null, []];
 const fmtGrantDate = (v: string | null) =>
   v ? formatDate(v.endsWith("Z") ? v : v + "Z", { year: "numeric", month: "short", day: "numeric" }) : "—";
 const hasTmdbKey = settings.has_effective_tmdb_key;
@@ -1393,6 +1397,43 @@ const sonarrConfigured   = !!(settings.sonarr_url && settings.sonarr_token);
           <div class="space-y-3 mt-8">
             <h2 class="section-headline border-b border-zinc-800 pb-2">{m.conn_media_managers()}</h2>
 
+            <details class="bg-zinc-900 border border-zinc-800 rounded-2xl overflow-hidden" id="seerr-connection">
+              <summary class="px-6 py-4 font-medium text-zinc-200 cursor-pointer">Seerr</summary>
+              <div id="seerr-settings" class="border-t border-zinc-800 p-6 space-y-4">
+                {globalSettings ? (<>
+
+          <label class="flex items-center gap-3">
+            <input type="checkbox" name="seerr_enabled" value="true" checked={globalSettings.seerr_enabled} />
+            <span>{m.admin_seerr_enable()}</span>
+          </label>
+          <p class="text-sm text-zinc-400">{m.admin_seerr_help()}</p>
+          <div class="grid gap-4 md:grid-cols-2">
+            <label class="space-y-2"><span>{m.admin_seerr_url()}</span>
+              <input type="url" name="seerr_url" value={globalSettings.seerr_url ?? ""} placeholder="http://seerr:5055" class="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2" />
+            </label>
+            <label class="space-y-2"><span>{m.admin_seerr_key()}</span>
+              <input type="password" name="seerr_token" autocomplete="new-password" class="w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2" />
+              <p class="text-xs text-zinc-400">{m.admin_seerr_key_help()}</p>
+            </label>
+          </div>
+          <h3 class="font-medium">{m.admin_seerr_accounts()}</h3>
+          <p class="text-sm text-zinc-400">{m.admin_seerr_accounts_help()}</p>
+          <div class="grid gap-3 md:grid-cols-2">
+            {users.map((account) => (
+              <label class="flex items-center justify-between gap-3 border border-zinc-800 rounded-lg p-3">
+                <span class="min-w-0 break-words">{account.username}</span>
+                <input type="number" min="1" step="1" data-seerr-user={account.id} aria-label={`${account.username} — ${m.admin_seerr_user_id()}`} value={globalSettings.seerr_users?.[String(account.id)] ?? ""} placeholder="ID" class="w-24 shrink-0 bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2" />
+              </label>
+            ))}
+          </div>
+
+                  <button type="button" id="save-seerr-settings" class="text-sm bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-lg disabled:opacity-50">{m.conn_save_changes()}</button>
+                </>) : (
+                  <p class="text-sm text-zinc-400">{m.conn_seerr_admin_managed()}</p>
+                )}
+              </div>
+            </details>
+
             <!-- Radarr collapsible row -->
             <div class="bg-zinc-900 border border-zinc-800 rounded-2xl overflow-hidden">
               <div class="collapsible-header flex items-center justify-between px-6 py-4 hover:bg-zinc-900/40 cursor-pointer transition-colors select-none" data-target="radarr-body">
@@ -1950,6 +1991,41 @@ const sonarrConfigured   = !!(settings.sonarr_url && settings.sonarr_token);
 
   const appData = document.getElementById('app-data');
   const token = appData?.dataset.token ?? '';
+
+
+  document.getElementById('save-seerr-settings')?.addEventListener('click', async () => {
+    const panel = document.getElementById('seerr-settings')!;
+    const inputs = Array.from(panel.querySelectorAll<HTMLInputElement>('input'));
+    if (!inputs.every(input => input.reportValidity())) return;
+    const button = document.getElementById('save-seerr-settings') as HTMLButtonElement;
+    const field = (name: string) => panel.querySelector<HTMLInputElement>(`[name="${name}"]`)!;
+    const users: Record<string, number> = {};
+    panel.querySelectorAll<HTMLInputElement>('[data-seerr-user]').forEach(input => {
+      if (input.value) users[input.dataset.seerrUser!] = Number(input.value);
+    });
+    const body: Record<string, unknown> = {
+      seerr_enabled: field('seerr_enabled').checked,
+      seerr_url: field('seerr_url').value.trim() || null,
+      seerr_users: users,
+    };
+    const key = field('seerr_token').value.trim();
+    if (key) body.seerr_token = key;
+    button.disabled = true;
+    try {
+      const response = await fetch('/api/proxy/admin/settings', {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      if (!response.ok) throw new Error((await response.json()).detail || m.common_save_failed());
+      field('seerr_token').value = '';
+      showMessage(m.admin_settings_saved());
+    } catch (error) {
+      showMessage(error instanceof Error ? error.message : m.common_save_failed(), 'error');
+    } finally {
+      button.disabled = false;
+    }
+  });
 
   function esc(s) {
     if (s == null) return '';

@@ -15,6 +15,14 @@
 
 Scrob syncs your libraries from **Jellyfin**, **Plex**, **Emby**, **Nuvio**, **ARVIO**, and **Stremio**, tracks your watch history, ratings, and personal lists, and can push watched activity back to connected providers - all from a clean, app-like web interface that installs as a PWA on any device.
 
+## Seerr media requests
+
+Administrators can configure Seerr in **Connections → Media Managers → Seerr**. Enter the base URL without `/api/v1`, the API key, and each Scrob user's Seerr account ID from their Seerr profile URL. Saving verifies the mapped accounts. Leaving the key blank preserves the existing key. Users without a mapping cannot submit requests.
+
+Movie and TV show requests from Scrob Web and compatible clients use the mapped Seerr account, preserving Seerr permissions, quotas and approval rules. The API key remains on the server. TV requests default to all seasons; the API also accepts a season selection. TVDB-only shows are not supported by this connector. Existing services configured in Seerr, including compatible SeerrCatalog endpoints, continue to handle approved requests.
+
+Manage Seerr requests in Seerr. The Scrob Requests screen continues to display the local Radarr/Sonarr approval queue. A Seerr failure never falls back to another request service. Disable Seerr to restore the usual Radarr/Sonarr behavior. Seerr is disabled by default; the database migration only adds configuration columns. Back up the database before upgrading.
+
 ## Table of Contents
 
 - [Features](#features)
