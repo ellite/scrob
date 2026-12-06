@@ -9,6 +9,8 @@ export interface ChipSection {
   options?: { value: string; label: string }[];
   selected: string[];
   excluded?: string[]; // tristate sections: values sent as `exclude_<key>`
+  // Slider: one chip that removes both ends (and any older param it replaces).
+  range?: { fromKey: string; toKey: string; legacyKeys?: string[] };
 }
 
 export interface ActiveFilterChip {
@@ -31,6 +33,15 @@ export function activeFilterChips(sections: ChipSection[], url: URL): ActiveFilt
 
   const chips: ActiveFilterChip[] = [];
   for (const section of sections) {
+    if (section.range) {
+      const drop = new Set([section.range.fromKey, section.range.toKey, ...(section.range.legacyKeys ?? [])]);
+      const kept = [...url.searchParams].filter(([key]) => key !== "page" && !drop.has(key));
+      const qs = new URLSearchParams(kept).toString();
+      for (const value of section.selected) {
+        chips.push({ filter: section.label, value, excluded: false, href: qs ? `${url.pathname}?${qs}` : url.pathname });
+      }
+      continue;
+    }
     const labelOf = (value: string) => section.options?.find((o) => o.value === value)?.label ?? value;
     for (const value of section.selected) {
       chips.push({ filter: section.label, value: labelOf(value), excluded: false, href: hrefWithout(section.key, value) });

@@ -8,6 +8,8 @@ import SortButton from "../../components/SortButton.astro";
 import { api } from "../../lib/api";
 import { MY_RATING_OPTIONS, parseMyRating } from "../../lib/my-rating";
 import { formatNumber } from "../../lib/format";
+import { appendRange, rangeApiParams } from "../../lib/rangeFilters";
+import { myRatingRangeSection, ratingRangeSection, runtimeRangeSection, yearRangeSection } from "../../lib/rangeSections";
 import { genreLabel, showStatusLabel, sortByLabel } from "../../lib/labels";
 import { m } from "../../paraglide/messages.js";
 export const prerender = false;
@@ -31,6 +33,19 @@ const page = Number(Astro.url.searchParams.get("page") ?? 1);
 const { token } = Astro.locals;
 Astro.response.headers.set("Cache-Control", "no-store");
 
+// Range sliders. The year slider spans the years in the library.
+const libraryYears = (await api.shows.years(token).catch(() => ({ years: [] as number[] }))).years ?? [];
+const yearRange = yearRangeSection(
+  Astro.url,
+  libraryYears.length ? Math.min(...libraryYears) : 1950,
+  libraryYears.length ? Math.max(...libraryYears) : new Date().getFullYear(),
+);
+const ratingRange = ratingRangeSection(Astro.url);
+// Shows: the average runtime of the show's episodes.
+const runtimeRange = runtimeRangeSection(Astro.url, "episode");
+const myRatingRange = myRatingRangeSection(Astro.url);
+const ranges = rangeApiParams(yearRange, ratingRange, runtimeRange, myRatingRange);
+
 const data = await api.shows.list({
   sort,
   page,
@@ -40,6 +55,7 @@ const data = await api.shows.list({
   watched,
   ...(inList ? { in_list: inList } : {}),
   ...(myRating.length ? { my_rating: myRating } : {}),
+  ...ranges,
 }, token);
 
 const TV_GENRES = [
@@ -50,7 +66,7 @@ const TV_GENRES = [
 
 const TV_STATUSES = ["Returning Series", "In Production", "Planned", "Ended", "Canceled"];
 
-const hasFilters = genres.length > 0 || years.length > 0 || statuses.length > 0 || watched.length > 0 || !!inList || myRating.length > 0;
+const hasFilters = genres.length > 0 || years.length > 0 || statuses.length > 0 || watched.length > 0 || !!inList || myRating.length > 0 || Object.keys(ranges).length > 0;
 
 // Build base URL preserving active filters (without page)
 const baseParams = new URLSearchParams();
@@ -61,16 +77,23 @@ statuses.forEach((s) => baseParams.append("status", s));
 watched.forEach((w) => baseParams.append("watched", w));
 if (inList) baseParams.set("in_list", inList);
 myRating.forEach((rating) => baseParams.append("my_rating", String(rating)));
+[yearRange, ratingRange, runtimeRange, myRatingRange].forEach((r) => appendRange(baseParams, r));
 const baseUrl = `/collection/shows?${baseParams.toString()}`;
 
 // One list for the filter panel and the active-filter chips.
 const filterSections = [
   { key: "genre", label: m.filter_genre(), options: sortByLabel(TV_GENRES.map((g) => ({ value: g, label: genreLabel(g) }))), selected: genres },
-  { key: "year", label: m.filter_year(), selected: years.map(String), dynamic: true, endpoint: "/api/proxy/shows/years" },
+  yearRange,
+  // Single years from an older ?year= link stay visible until cleared.
+  ...(years.length ? [{ key: "year", label: m.filter_year(), selected: years.map(String), dynamic: true, endpoint: "/api/proxy/shows/years" }] : []),
+  ratingRange,
+  runtimeRange,
   { key: "status", label: m.filter_status(), options: TV_STATUSES.map((s) => ({ value: s, label: showStatusLabel(s) })), selected: statuses },
   { key: "watched", label: m.filter_progress(), options: [{ value: "watched", label: m.filter_started() }, { value: "unwatched", label: m.filter_not_started() }], selected: watched },
   { key: "in_list", label: m.filter_lists(), options: [{ value: "in", label: m.filter_in_a_list() }, { value: "out", label: m.filter_not_in_a_list() }], selected: inList ? [inList] : [], multi: false },
-  { key: "my_rating", label: m.filter_my_rating(), options: MY_RATING_OPTIONS, selected: myRating.map(String) },
+  myRatingRange,
+  // Single My Rating values (#490) stay available from an older link.
+  ...(myRating.length ? [{ key: "my_rating", label: m.filter_my_rating(), options: MY_RATING_OPTIONS, selected: myRating.map(String) }] : []),
 ];
 ---
 
