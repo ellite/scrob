@@ -1593,7 +1593,9 @@ async def get_connection_status(
     rdr_status, snr_status, trakt_status, simkl_status, wetrakr_status, mdblist_status, *ms_statuses = await asyncio.gather(
         check_radarr(), check_sonarr(), check_trakt(), check_simkl(), check_wetrakr(), check_mdblist(), *media_server_tasks
     )
-    if any(conn.type in ("nuvio", "stremio") for conn in media_server_conns):
+    # Nuvio and Arvio rotate a single-use refresh token during the check;
+    # Stremio updates the account id/name. Persist all of them.
+    if any(conn.type in ("nuvio", "arvio", "stremio") for conn in media_server_conns):
         await db.commit()
 
     return {"radarr": rdr_status, "sonarr": snr_status, "trakt": trakt_status, "simkl": simkl_status, "wetrakr": wetrakr_status, "mdblist": mdblist_status, "connections": ms_statuses}
