@@ -89,3 +89,12 @@ class CatalogTests(unittest.IsolatedAsyncioTestCase):
             await admin.update_global_settings(schemas.GlobalSettings(seerrcatalog_users={'7':42}),db,None)
         self.assertEqual(gs.seerrcatalog_token,'secret'); db.commit.assert_awaited_once()
         self.assertNotIn('seerrcatalog_token', schemas.GlobalSettings(seerrcatalog_token='secret').model_dump())
+
+    async def test_save_cannot_forward_stored_key_to_a_new_server(self):
+        from routers import admin
+        with patch.object(admin, '_get_or_create_global_settings', AsyncMock(return_value=settings())), \
+             patch.object(admin, 'validate_service_url', AsyncMock(return_value='https://other.example')), \
+             patch('core.seerrcatalog.list_users', AsyncMock()) as discover:
+            with self.assertRaises(HTTPException):
+                await admin.update_global_settings(schemas.GlobalSettings(seerrcatalog_url='https://other.example'), None, None)
+            discover.assert_not_awaited()
