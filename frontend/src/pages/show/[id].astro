@@ -361,6 +361,7 @@ const posterPath = show
                             <div class="flex items-center gap-2 mb-3">
                                 <span class="text-[10px] font-black text-zinc-500 uppercase tracking-widest bg-zinc-950 px-2 py-0.5 rounded border border-zinc-800">
                                     {m.show_episode_count_label({ count: s.episode_count || episodes.length })}
+                                    {user && seasonState.collected_count != null && <span data-season-collected class="ml-1 whitespace-nowrap text-zinc-400">· {m.show_season_collected_count({ count: seasonState.collected_count })}</span>}
                                 </span>
                             </div>
                             <p class="text-xs text-zinc-400 line-clamp-3 leading-relaxed opacity-80">{s.overview || m.show_no_overview()}</p>

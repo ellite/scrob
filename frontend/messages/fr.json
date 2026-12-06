@@ -831,6 +831,7 @@
       }
     }
   ],
+  "show_season_collected_count": "{count} dans la collection",
   "show_no_overview": "Aucun synopsis disponible.",
   "media_episode_number": "Épisode {number}",
   "season_premiered": "Première diffusion le {date}",
