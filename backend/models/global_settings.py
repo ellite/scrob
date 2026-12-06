@@ -11,6 +11,10 @@ class GlobalSettings(Base):
     __tablename__ = "global_settings"
 
     id                     : Mapped[int]           = mapped_column(Integer, primary_key=True)
+    seerr_enabled          : Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    seerr_url              : Mapped[Optional[str]] = mapped_column(String(500))
+    seerr_token            : Mapped[Optional[str]] = mapped_column(String(500))
+    seerr_users            : Mapped[Optional[dict]] = mapped_column(JSONB)
     tmdb_api_key           : Mapped[Optional[str]] = mapped_column(String(255))
     mdblist_api_key        : Mapped[Optional[str]] = mapped_column(String(255))
     radarr_url             : Mapped[Optional[str]] = mapped_column(String(500))

@@ -364,6 +364,9 @@ export interface AdminUser {
 }
 
 export interface GlobalSettings {
+  seerr_enabled: boolean;
+  seerr_url: string | null;
+  seerr_users: Record<string, number> | null;
   tmdb_api_key: string | null;
   mdblist_api_key: string | null;
   tvdb_api_key: string | null;

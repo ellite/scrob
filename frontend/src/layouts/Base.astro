@@ -2699,10 +2699,10 @@ import { spoilerClasses } from "../lib/spoilers";
           headers: { Authorization: `Bearer ${TOKEN()}` },
         });
         if (!res.ok) return; // service down — keep disabled
-        const { monitored } = await res.json();
+        const { monitored, provider } = await res.json();
         btn.removeAttribute('data-request-loading');
         if (monitored) {
-          btn.title = mediaType === 'series' ? m.request_already_in_sonarr() : m.request_already_in_radarr();
+          btn.title = provider === 'seerr' ? m.request_in_seerr() : (mediaType === 'series' ? m.request_already_in_sonarr() : m.request_already_in_radarr());
           btn.dataset.state = 'active';
           btn.classList.remove('bg-zinc-800', 'text-zinc-500', 'hover:bg-orange-300/60', 'hover:text-orange-400');
           btn.classList.add('bg-orange-500/50', 'text-orange-300', 'hover:bg-orange-400/50');

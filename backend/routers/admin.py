@@ -109,7 +109,9 @@ async def update_global_settings(
         if not await mdblist.validate_api_key(update_data["mdblist_api_key"]):
             raise HTTPException(status_code=400, detail="Invalid MDBList API key")
 
-    url_fields = {"radarr_url": "Radarr URL", "sonarr_url": "Sonarr URL"}
+    if "seerr_token" in body.model_fields_set:
+        update_data["seerr_token"] = body.seerr_token.strip() if body.seerr_token else None
+    url_fields = {"radarr_url": "Radarr URL", "sonarr_url": "Sonarr URL", "seerr_url": "Seerr URL"}
     for field, label in url_fields.items():
         if field in update_data and update_data[field]:
             update_data[field] = await validate_service_url(update_data[field], label)
@@ -129,6 +131,24 @@ async def update_global_settings(
             update_data.get("tvdb_api_key") or gs.tvdb_api_key
         ):
             raise HTTPException(status_code=400, detail="TVDB API key not configured")
+
+    from core import seerr
+    enabled = update_data.get("seerr_enabled", getattr(gs, "seerr_enabled", False))
+    seerr_url = update_data.get("seerr_url", getattr(gs, "seerr_url", None))
+    seerr_token = update_data.get("seerr_token", getattr(gs, "seerr_token", None))
+    mapping = update_data.get("seerr_users", getattr(gs, "seerr_users", None)) or {}
+    if any(not key.isdecimal() or int(key) <= 0 or str(int(key)) != key or value <= 0 for key, value in mapping.items()):
+        raise HTTPException(422, "Invalid Seerr user mapping")
+    if len(set(mapping.values())) != len(mapping):
+        raise HTTPException(422, "Each Scrob user must have a distinct Seerr account")
+    if enabled and not (seerr_url and seerr_token):
+        raise HTTPException(422, "Seerr URL and API key are required")
+    if enabled and any(k in update_data for k in ("seerr_enabled", "seerr_url", "seerr_token", "seerr_users")):
+        for local_id, remote_id in mapping.items():
+            user_result = await db.execute(select(User).where(User.id == int(local_id)))
+            if user_result.scalar_one_or_none() is None:
+                raise HTTPException(422, "Unknown Scrob user in Seerr mapping")
+            await seerr.check_user(seerr_url, seerr_token, remote_id)
 
     for field, value in update_data.items():
         if hasattr(gs, field):
