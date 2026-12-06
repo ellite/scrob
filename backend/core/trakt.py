@@ -19,6 +19,10 @@ import httpx
 logger = logging.getLogger(__name__)
 
 TRAKT_BASE = "https://api.trakt.tv"
+# Sign-in (device code, token refresh, revoke) runs on auth.trakt.tv. Trakt
+# enforces this from 2027-02-01; logins via api.trakt.tv may then fail
+# (trakt/trakt-api discussion #1031). Data calls stay on TRAKT_BASE.
+TRAKT_AUTH_BASE = "https://auth.trakt.tv"
 TIMEOUT = 30.0
 PAGE_SIZE = 250
 
@@ -121,7 +125,7 @@ async def start_device_auth(client_id: str, code_verifier: Optional[str] = None)
         body["code_challenge_method"] = "S256"
     async with httpx.AsyncClient(timeout=TIMEOUT) as client:
         resp = await client.post(
-            f"{TRAKT_BASE}/oauth/device/code",
+            f"{TRAKT_AUTH_BASE}/oauth/device/code",
             json=body,
             headers={"Content-Type": "application/json"},
         )
@@ -142,7 +146,7 @@ async def poll_device_token(
         body["code_verifier"] = code_verifier
     async with httpx.AsyncClient(timeout=TIMEOUT) as client:
         resp = await client.post(
-            f"{TRAKT_BASE}/oauth/device/token",
+            f"{TRAKT_AUTH_BASE}/oauth/device/token",
             json=body,
             headers={"Content-Type": "application/json"},
         )
@@ -160,7 +164,7 @@ async def refresh_access_token(client_id: str, client_secret: Optional[str], ref
     tokens: the one sent here is spent, so callers must store the new one."""
     async with httpx.AsyncClient(timeout=TIMEOUT) as client:
         resp = await client.post(
-            f"{TRAKT_BASE}/oauth/token",
+            f"{TRAKT_AUTH_BASE}/oauth/token",
             json=_with_secret({
                 "refresh_token": refresh_token,
                 "client_id": client_id,
@@ -178,7 +182,7 @@ async def revoke_token(client_id: str, client_secret: Optional[str], access_toke
     try:
         async with httpx.AsyncClient(timeout=TIMEOUT) as client:
             await client.post(
-                f"{TRAKT_BASE}/oauth/revoke",
+                f"{TRAKT_AUTH_BASE}/oauth/revoke",
                 json=_with_secret({
                     "token": access_token,
                     "client_id": client_id,
