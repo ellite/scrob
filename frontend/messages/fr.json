@@ -349,6 +349,8 @@
   "sync_job_items_progress": "{processed} / {total} éléments",
   "filters_title": "Filtres",
   "filters_clear": "Effacer les filtres",
+  "filters_back_to_top": "Haut",
+  "filters_back_to_top_label": "Haut : revenir aux filtres",
   "filters_clear_all": "Tout effacer",
   "filters_apply": "Appliquer les filtres",
   "filters_no_years": "Aucune année disponible",
