@@ -26,6 +26,7 @@ from routers.media import enrich_with_state, get_user_tmdb_key, check_tmdb_key, 
 from core.episode_order import get_order_keys_for_series, get_positions_for_series, canonical_pairs_for_display_season, resolve_display_to_canonical, normalize_order_key, is_aired_order
 from core.scrobble_threshold import DEFAULT_SCROBBLE_PERCENT
 from core.translations import get_user_metadata_language, get_media_translations, upsert_media_translation, apply_media_translations, get_show_translations
+from core.sort_title import sort_title
 from core.rewatch import get_active_rewatch, record_rewatch_progress, get_already_watched_for_bulk_mark, capped_season_episode_counts
 from core.media_runtime import effective_runtime_expression
 from core.watch_dedup import get_dedup_window_minutes, find_duplicate_watch_event, expand_to_same_episode_media_ids
@@ -2538,6 +2539,8 @@ async def get_progress(
 
     if sort not in _PROGRESS_SORTS:
         sort = "recent"
+    # A-Z key without a leading article ("The Wire" under W).
+    a_z = {s["show_id"]: sort_title(s["title"]) or "" for s in shows_out}
     sort_keys = {
         "recent": (lambda s: s["last_watched_at"] or "", True),
         "watch_asc": (lambda s: s["watch_pct"], False),
@@ -2545,11 +2548,11 @@ async def get_progress(
         "collection_asc": (lambda s: s["collection_pct"], False),
         "collection_desc": (lambda s: s["collection_pct"], True),
         "remaining": (_remaining, True),
-        "title": (lambda s: s["title"].lower(), False),
+        "title": (lambda s: a_z[s["show_id"]], False),
     }
     key_fn, reverse = sort_keys[sort]
     # Stable secondary sort by title so equal percentages have a predictable order.
-    shows_out.sort(key=lambda s: s["title"].lower())
+    shows_out.sort(key=lambda s: a_z[s["show_id"]])
     shows_out.sort(key=key_fn, reverse=reverse)
 
     total = len(shows_out)
