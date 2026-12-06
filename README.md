@@ -23,6 +23,12 @@ Movie and TV show requests from Scrob Web and compatible clients use the mapped 
 
 Manage Seerr requests in Seerr. The Scrob Requests screen continues to display the local Radarr/Sonarr approval queue. A Seerr failure never falls back to another request service. Disable Seerr to restore the usual Radarr/Sonarr behavior. Seerr is disabled by default; the database migration only adds configuration columns. Back up the database before upgrading.
 
+## Direct SeerrCatalog requests
+
+In **Connections → Media Managers → SeerrCatalog**, enter the instance base URL and API key, then use **Test and retrieve** to select the SeerrCatalog account for each Scrob user. The key can be copied from **SeerrCatalog Settings → Connect to Scrob**. Use SeerrCatalog with the `/api/integrations/scrob/v1` integration API (Aerya/Stremio-Seerr-Catalog PR #40 or later).
+
+[SeerrCatalog](https://github.com/Aerya/Stremio-Seerr-Catalog) connects Seerr catalogs to Stremio and [Ether-Remix](https://github.com/Remix-Media/Ether-Remix). This optional Scrob destination adds whole movies or series directly to the mapped personal catalog, without Seerr approvals. Catalog membership does not guarantee stream availability. Seerr and SeerrCatalog cannot be enabled simultaneously; there is no fallback to another destination on failure. TVDB-only titles and partial-season requests are not supported.
+
 ## Table of Contents
 
 - [Features](#features)
