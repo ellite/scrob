@@ -168,7 +168,7 @@ async def get_libraries(url: str, token: str, user_id: str) -> list:
     return data.get("Items", [])
 
 
-async def get_movies(library_id: str, url: str, token: str, user_id: str) -> list:
+async def get_movies(library_id: str, url: str, token: str, user_id: str, extra_fields: str = "") -> list:
     all_items = []
     start = 0
     page_size = PAGE_SIZE
@@ -178,7 +178,7 @@ async def get_movies(library_id: str, url: str, token: str, user_id: str) -> lis
             "ParentId": library_id,
             "IncludeItemTypes": "Movie",
             "Recursive": True,
-            "Fields": "ProviderIds,MediaStreams,Overview,Genres,CommunityRating,OfficialRating,RunTimeTicks,PremiereDate,UserData,DateCreated",
+            "Fields": "ProviderIds,MediaStreams,Overview,Genres,CommunityRating,OfficialRating,RunTimeTicks,PremiereDate,UserData,DateCreated" + extra_fields,
             "Limit": page_size,
             "StartIndex": start,
         })
@@ -216,7 +216,7 @@ async def get_shows(library_id: str, url: str, token: str, user_id: str) -> list
 
     return all_items
 
-async def get_episodes(library_id: str, url: str, token: str, user_id: str) -> list:
+async def get_episodes(library_id: str, url: str, token: str, user_id: str, extra_fields: str = "") -> list:
     all_items = []
     start = 0
     page_size = PAGE_SIZE
@@ -231,7 +231,7 @@ async def get_episodes(library_id: str, url: str, token: str, user_id: str) -> l
             # never be imported into a user's collection.
             "ExcludeLocationTypes": "Virtual",
             "IsMissing": False,
-            "Fields": "ProviderIds,MediaStreams,Overview,Genres,CommunityRating,RunTimeTicks,PremiereDate,UserData,DateCreated",
+            "Fields": "ProviderIds,MediaStreams,Overview,Genres,CommunityRating,RunTimeTicks,PremiereDate,UserData,DateCreated" + extra_fields,
             "Limit": page_size,
             "StartIndex": start,
         })
@@ -503,6 +503,13 @@ PUSH_TIMEOUT = httpx.Timeout(15.0)  # shorter timeout for bulk push operations
 # not recognized as a valid DateTime") to that and only parses yyyyMMddHHmmss (#530).
 JELLYFIN_DATE_PLAYED_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 EMBY_DATE_PLAYED_FORMAT = "%Y%m%d%H%M%S"
+
+# Emby 4.8.1+ leaves UserData.PlayCount at 0 and drops LastPlayedDate unless
+# these are requested as Fields (Emby team: "just UserDataPlayCount and
+# UserDataLastPlayedDate", emby.media/community/topic/126068). Without them a pull
+# sync stores Emby watches without a date. Appended to get_movies/get_episodes
+# for Emby only - Jellyfin's field list stays as it was.
+EMBY_USER_DATA_FIELDS = ",UserDataPlayCount,UserDataLastPlayedDate"
 
 
 async def mark_watched(
