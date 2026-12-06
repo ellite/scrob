@@ -348,6 +348,65 @@ class DiscoverGenreIdsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(captured[0]["with_genres"], "28")
 
 
+class DiscoverWatchProviderParamTests(unittest.IsolatedAsyncioTestCase):
+    """Explore's streaming filter: several providers and offer types are OR'd
+    with "|", and watch_region goes along whenever either is set, since TMDB
+    only matches them within one region."""
+
+    def setUp(self) -> None:
+        tmdb._cache._store.clear()
+
+    async def _params(self, fn, **kwargs) -> dict:
+        captured: list[dict] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            captured.append(dict(request.url.params))
+            return httpx.Response(200, json={"results": [], "page": 1, "total_pages": 1})
+
+        transport = httpx.MockTransport(handler)
+        with patch.object(
+            tmdb.httpx, "AsyncClient", side_effect=lambda **kw: _REAL_ASYNC_CLIENT(transport=transport, **kw),
+        ):
+            await fn(api_key="key", **kwargs)
+        return captured[0]
+
+    async def test_movies_or_several_providers_and_offer_types(self) -> None:
+        params = await self._params(
+            tmdb.discover_movies, watch_provider_ids=[8, 337],
+            watch_monetization_types=["free", "ads"], watch_region="DE",
+        )
+        self.assertEqual(params["with_watch_providers"], "8|337")
+        self.assertEqual(params["with_watch_monetization_types"], "free|ads")
+        self.assertEqual(params["watch_region"], "DE")
+
+    async def test_shows_or_several_providers(self) -> None:
+        params = await self._params(tmdb.discover_shows, watch_provider_ids=[9, 15], watch_region="GB")
+        self.assertEqual(params["with_watch_providers"], "9|15")
+        self.assertEqual(params["watch_region"], "GB")
+        self.assertNotIn("with_watch_monetization_types", params)
+
+    async def test_offer_type_alone_still_sends_the_region(self) -> None:
+        params = await self._params(tmdb.discover_shows, watch_monetization_types=["rent"], watch_region="FR")
+        self.assertNotIn("with_watch_providers", params)
+        self.assertEqual(params["with_watch_monetization_types"], "rent")
+        self.assertEqual(params["watch_region"], "FR")
+
+    async def test_provider_ids_take_priority_over_single_provider(self) -> None:
+        params = await self._params(tmdb.discover_movies, watch_provider_id=8, watch_provider_ids=[337])
+        self.assertEqual(params["with_watch_providers"], "337")
+
+    async def test_single_provider_still_works_for_discover_rows(self) -> None:
+        params = await self._params(tmdb.discover_movies, watch_provider_id=8, watch_region="DE")
+        self.assertEqual(params["with_watch_providers"], "8")
+        self.assertEqual(params["watch_region"], "DE")
+
+    async def test_no_watch_filter_sends_no_region(self) -> None:
+        params = await self._params(tmdb.discover_movies, watch_provider_ids=[], watch_monetization_types=[])
+        self.assertNotIn("with_watch_providers", params)
+        self.assertNotIn("with_watch_monetization_types", params)
+        self.assertNotIn("watch_region", params)
+
+
 class MetadataLanguageParamTests(unittest.IsolatedAsyncioTestCase):
     """Regression tests for #235: Explore cards showed TMDB's default English
     title/poster because the list/discover wrappers never forwarded the

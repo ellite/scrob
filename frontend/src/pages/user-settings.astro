@@ -3,6 +3,7 @@ import Base from "../layouts/Base.astro";
 import { api } from "../lib/api";
 import type { UserPreferences, PrivacyLevel } from "../lib/api";
 import { genreLabel, localizedCountryName, localizedLanguageName, sortByLabel } from "../lib/labels";
+import { STREAMING_SERVICES } from "../lib/streaming-services";
 import { m } from "../paraglide/messages.js";
 
 const { token } = Astro.locals;
@@ -99,15 +100,6 @@ const SHOW_GENRES = [
 ];
 
 const ALL_GENRES = [...new Set([...MOVIE_GENRES, ...SHOW_GENRES])].sort();
-
-const STREAMING_SERVICES = [
-  { id: "8",    name: "Netflix" },
-  { id: "9",    name: "Prime Video" },
-  { id: "337",  name: "Disney+" },
-  { id: "350",  name: "Apple TV+" },
-  { id: "1899", name: "Max" },
-  { id: "15",   name: "Hulu" },
-];
 
 const COUNTRIES = [
   ["DZ","Algeria"],["AR","Argentina"],["AU","Australia"],["AT","Austria"],

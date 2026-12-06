@@ -522,6 +522,26 @@ async def get_show_recommendations(show_id: int, api_key: str = None) -> dict:
     return await _get(f"{TMDB_BASE}/tv/{show_id}/recommendations", headers=get_headers(api_key))
 
 
+def _add_watch_params(
+    params: dict,
+    watch_provider_id: int | None,
+    watch_provider_ids: list[int] | None,
+    watch_monetization_types: list[str] | None,
+    watch_region: str,
+) -> None:
+    """Watch-provider constraints for discover. TMDB only applies providers
+    and offer types within one watch_region, so the region goes along
+    whenever either of them is set."""
+    if watch_provider_ids:
+        params["with_watch_providers"] = "|".join(str(p) for p in watch_provider_ids)
+    elif watch_provider_id is not None:
+        params["with_watch_providers"] = watch_provider_id
+    if watch_monetization_types:
+        params["with_watch_monetization_types"] = "|".join(watch_monetization_types)
+    if "with_watch_providers" in params or watch_monetization_types:
+        params["watch_region"] = watch_region
+
+
 async def discover_movies(
     page: int = 1,
     genre_id: int | None = None,
@@ -538,6 +558,8 @@ async def discover_movies(
     with_companies: int | None = None,
     api_key: str = None,
     language: str | None = None,
+    watch_provider_ids: list[int] | None = None,  # OR'd via "|"; takes priority over watch_provider_id
+    watch_monetization_types: list[str] | None = None,  # flatrate/free/ads/rent/buy, OR'd via "|"
 ) -> dict:
     params: dict = {
         "page": page,
@@ -557,9 +579,7 @@ async def discover_movies(
         params["vote_average.gte"] = min_rating
     if vote_count_max is not None:
         params["vote_count.lte"] = vote_count_max
-    if watch_provider_id is not None:
-        params["with_watch_providers"] = watch_provider_id
-        params["watch_region"] = watch_region
+    _add_watch_params(params, watch_provider_id, watch_provider_ids, watch_monetization_types, watch_region)
     if with_original_language:
         params["with_original_language"] = with_original_language
     if with_companies is not None:
@@ -587,6 +607,8 @@ async def discover_shows(
     with_companies: int | None = None,
     api_key: str = None,
     language: str | None = None,
+    watch_provider_ids: list[int] | None = None,  # OR'd via "|"; takes priority over watch_provider_id
+    watch_monetization_types: list[str] | None = None,  # flatrate/free/ads/rent/buy, OR'd via "|"
 ) -> dict:
     params: dict = {
         "page": page,
@@ -608,9 +630,7 @@ async def discover_shows(
         params["vote_count.lte"] = vote_count_max
     if status is not None:
         params["with_status"] = status
-    if watch_provider_id is not None:
-        params["with_watch_providers"] = watch_provider_id
-        params["watch_region"] = watch_region
+    _add_watch_params(params, watch_provider_id, watch_provider_ids, watch_monetization_types, watch_region)
     if with_original_language:
         params["with_original_language"] = with_original_language
     if with_networks is not None:

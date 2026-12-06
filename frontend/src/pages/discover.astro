@@ -2,6 +2,7 @@
 import Base from "../layouts/Base.astro";
 import { api, tmdbImageUrl } from "../lib/api";
 import { genreLabel } from "../lib/labels";
+import { STREAMING_SERVICE_NAMES, isStreamingService } from "../lib/streaming-services";
 import { m } from "../paraglide/messages.js";
 export const prerender = false;
 
@@ -37,12 +38,9 @@ const hasProfileData = !!(
 const topMovieGenres = (profileData?.movie_genres ?? []).slice(0, 3);
 const topShowGenres  = (profileData?.show_genres  ?? []).slice(0, 3);
 
-const PROVIDER_NAMES: Record<string, string> = {
-  "8": "Netflix", "9": "Prime Video", "337": "Disney+",
-  "350": "Apple TV+", "1899": "Max", "15": "Hulu",
-};
+const PROVIDER_NAMES = STREAMING_SERVICE_NAMES;
 
-const userServices = (profileData?.streaming_services ?? []).filter(id => id in PROVIDER_NAMES);
+const userServices = (profileData?.streaming_services ?? []).filter(isStreamingService);
 const hasMediaServer = !!(settings?.plex_url || settings?.jellyfin_url || settings?.emby_url);
 const canPick = hasTmdbKey && (userServices.length > 0 || hasMediaServer);
 
