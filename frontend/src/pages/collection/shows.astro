@@ -3,6 +3,7 @@ import Base from "../../layouts/Base.astro";
 import MediaCard from "../../components/MediaCard.astro";
 import Pagination from "../../components/Pagination.astro";
 import FilterPanel from "../../components/FilterPanel.astro";
+import ActiveFilterChips from "../../components/ActiveFilterChips.astro";
 import SortButton from "../../components/SortButton.astro";
 import { api } from "../../lib/api";
 import { MY_RATING_OPTIONS, parseMyRating } from "../../lib/my-rating";
@@ -61,6 +62,16 @@ watched.forEach((w) => baseParams.append("watched", w));
 if (inList) baseParams.set("in_list", inList);
 myRating.forEach((rating) => baseParams.append("my_rating", String(rating)));
 const baseUrl = `/collection/shows?${baseParams.toString()}`;
+
+// One list for the filter panel and the active-filter chips.
+const filterSections = [
+  { key: "genre", label: m.filter_genre(), options: sortByLabel(TV_GENRES.map((g) => ({ value: g, label: genreLabel(g) }))), selected: genres },
+  { key: "year", label: m.filter_year(), selected: years.map(String), dynamic: true, endpoint: "/api/proxy/shows/years" },
+  { key: "status", label: m.filter_status(), options: TV_STATUSES.map((s) => ({ value: s, label: showStatusLabel(s) })), selected: statuses },
+  { key: "watched", label: m.filter_progress(), options: [{ value: "watched", label: m.filter_started() }, { value: "unwatched", label: m.filter_not_started() }], selected: watched },
+  { key: "in_list", label: m.filter_lists(), options: [{ value: "in", label: m.filter_in_a_list() }, { value: "out", label: m.filter_not_in_a_list() }], selected: inList ? [inList] : [], multi: false },
+  { key: "my_rating", label: m.filter_my_rating(), options: MY_RATING_OPTIONS, selected: myRating.map(String) },
+];
 ---
 
 <Base title={m.collection_my_shows()}>
@@ -92,17 +103,11 @@ const baseUrl = `/collection/shows?${baseParams.toString()}`;
         id="show-filters"
         basePath="/collection/shows"
         currentSort={sort}
-        sections={[
-          { key: "genre", label: m.filter_genre(), options: sortByLabel(TV_GENRES.map((g) => ({ value: g, label: genreLabel(g) }))), selected: genres },
-          { key: "year", label: m.filter_year(), selected: years.map(String), dynamic: true, endpoint: "/api/proxy/shows/years" },
-          { key: "status", label: m.filter_status(), options: TV_STATUSES.map((s) => ({ value: s, label: showStatusLabel(s) })), selected: statuses },
-          { key: "watched", label: m.filter_progress(), options: [{ value: "watched", label: m.filter_started() }, { value: "unwatched", label: m.filter_not_started() }], selected: watched },
-          { key: "in_list", label: m.filter_lists(), options: [{ value: "in", label: m.filter_in_a_list() }, { value: "out", label: m.filter_not_in_a_list() }], selected: inList ? [inList] : [], multi: false },
-          { key: "my_rating", label: m.filter_my_rating(), options: MY_RATING_OPTIONS, selected: myRating.map(String) },
-        ]}
+        sections={filterSections}
       />
     </div>
   </div>
+  <ActiveFilterChips sections={filterSections} class="-mt-6 mb-6" />
 
   {data.results.length === 0 ? (
     <div class="bg-zinc-900/50 rounded-2xl p-12 text-center border border-dashed border-zinc-800">
