@@ -142,6 +142,11 @@ async def update_global_settings(
         if field in update_data and update_data[field]:
             update_data[field] = await validate_service_url(update_data[field], label)
 
+    if "seerr_url" in update_data and update_data["seerr_url"]:
+        old_url = (gs.seerr_url or "").rstrip("/")
+        if update_data["seerr_url"].rstrip("/") != old_url and gs.seerr_token and not update_data.get("seerr_token"):
+            raise HTTPException(422, "Enter the API key when changing the request service URL")
+
     # NULL/empty is meaningful here (it means aired order, the historical
     # behaviour), so only a value that is actually set gets validated. Stored
     # normalised so every reader compares order keys.
