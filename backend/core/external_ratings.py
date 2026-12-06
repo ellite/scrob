@@ -9,10 +9,18 @@ Quota: the free MDBList tier allows 1000 requests/day. Titles MDBList doesn't
 know are cached as empty (no retry until FRESH_FOR passes), concurrent requests
 for the same title share one call, and after a daily-limit 429 every fetch is
 skipped for an hour.
+
+``bulk_ratings`` serves the same rows to API clients that ask for many titles
+at once (e.g. a whole cinema programme). It shares the store, the in-flight
+map and the pause with page views, and is deliberately frugal with the quota:
+a row counts as current for BULK_FRESH_FOR, at most BULK_FETCH_LIMIT titles
+are fetched per call (missing first, then oldest), everything else is reported
+as ``pending`` and picked up by later calls.
 """
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import logging
 import time
 from datetime import datetime, timedelta
@@ -48,8 +56,22 @@ FETCH_WAIT_SECONDS = 4.0             # a page never waits longer than this for M
 DAILY_LIMIT_PAUSE_SECONDS = 3600
 RATE_LIMIT_PAUSE_SECONDS = 60
 
+BULK_MAX_IDS = 200
+BULK_FETCH_LIMIT = 25                # MDBList calls one bulk request may start
+BULK_CONCURRENCY = 4                 # MDBList calls open at once, across all bulk requests
+BULK_FRESH_FOR = timedelta(days=7)   # a daily client run would otherwise refetch everything every day
+BULK_WAIT_SECONDS = 8.0
+BULK_RETRY_AFTER_SECONDS = 3600      # a title whose bulk fetch failed is skipped this long
+
 _paused_until = 0.0
 _inflight: dict[tuple[str, int], asyncio.Task] = {}
+# (media_type, tmdb_id) -> monotonic time of the last failed bulk fetch.
+_bulk_failed_at: dict[tuple[str, int], float] = {}
+_bulk_gate_sem: asyncio.Semaphore | None = None
+_bulk_gate_loop: asyncio.AbstractEventLoop | None = None
+# Set by _fetch_and_store when MDBList rejected the key itself (401/403); read
+# by the bulk fetch running in the same task.
+_key_rejected: contextvars.ContextVar[bool] = contextvars.ContextVar("external_ratings_key_rejected", default=False)
 
 _URL_BASES = {
     "tomatometer": "https://www.rottentomatoes.com",
@@ -159,6 +181,8 @@ async def _fetch_and_store(api_key: str, media_type: str, tmdb_id: int) -> dict[
     except mdblist_client.MDBListAPIError as exc:
         if "(429)" in str(exc):
             _paused_until = time.monotonic() + RATE_LIMIT_PAUSE_SECONDS
+        if "(401)" in str(exc) or "(403)" in str(exc):
+            _key_rejected.set(True)
         logger.debug("External ratings fetch failed for %s/%s: %s", media_type, tmdb_id, exc)
         return None
 
@@ -176,6 +200,62 @@ async def _fetch_and_store(api_key: str, media_type: str, tmdb_id: int) -> dict[
     return ratings
 
 
+def _paused() -> bool:
+    return time.monotonic() < _paused_until
+
+
+def _bulk_gate() -> asyncio.Semaphore:
+    """One limit for all bulk fetches of the process, not per request: repeated
+    calls while MDBList hangs must not pile up more and more open requests."""
+    global _bulk_gate_sem, _bulk_gate_loop
+    loop = asyncio.get_running_loop()
+    if _bulk_gate_sem is None or _bulk_gate_loop is not loop:
+        _bulk_gate_sem, _bulk_gate_loop = asyncio.Semaphore(BULK_CONCURRENCY), loop
+    return _bulk_gate_sem
+
+
+async def _gated_fetch(api_key: str, media_type: str, tmdb_id: int, bulk: bool):
+    if not bulk:
+        return await _fetch_and_store(api_key, media_type, tmdb_id)
+    async with _bulk_gate():
+        # A 429 earlier in the same bulk batch sets the pause; the rest of the
+        # batch must not keep hitting MDBList.
+        if _paused():
+            return None
+        # Noted here, where the fetch ends, so a fetch that outlives the bulk
+        # request (MDBList timeout is 60 s) still counts.
+        _key_rejected.set(False)
+        try:
+            result = await _fetch_and_store(api_key, media_type, tmdb_id)
+        except Exception:
+            _bulk_failed_at[(media_type, tmdb_id)] = time.monotonic()
+            raise
+        # A pause is no failure of the title, and neither is MDBList rejecting
+        # one user's key: the memory is shared by everyone.
+        if result is None and not _paused() and not _key_rejected.get():
+            _bulk_failed_at[(media_type, tmdb_id)] = time.monotonic()
+        return result
+
+
+def _log_failure(task: asyncio.Task) -> None:
+    # A fetch can outlive the request that started it; log its error instead
+    # of asyncio's "exception was never retrieved".
+    if not task.cancelled() and task.exception() is not None:
+        logger.warning("External ratings fetch failed: %s", type(task.exception()).__name__)
+
+
+def _start_fetch(api_key: str, media_type: str, tmdb_id: int, bulk: bool = False) -> asyncio.Task:
+    """Join the fetch already running for this title, else start one (page views and bulk calls share it)."""
+    key = (media_type, tmdb_id)
+    task = _inflight.get(key)
+    if task is None:
+        task = asyncio.get_running_loop().create_task(_gated_fetch(api_key, media_type, tmdb_id, bulk))
+        _inflight[key] = task
+        task.add_done_callback(lambda _t, k=key: _inflight.pop(k, None))
+        task.add_done_callback(_log_failure)
+    return task
+
+
 async def get_ratings(
     db: AsyncSession, api_key: str | None, media_type: str, tmdb_id: int,
 ) -> dict[str, dict[str, Any]]:
@@ -188,20 +268,90 @@ async def get_ratings(
     cached = sanitize(row.ratings) if row else {}
     if row and utcnow() - row.fetched_at < FRESH_FOR:
         return cached
-    if not api_key or time.monotonic() < _paused_until:
+    if not api_key or _paused():
         return cached
 
-    key = (media_type, tmdb_id)
-    task = _inflight.get(key)
-    if task is None:
-        task = asyncio.get_running_loop().create_task(_fetch_and_store(api_key, media_type, tmdb_id))
-        _inflight[key] = task
-        task.add_done_callback(lambda _t, k=key: _inflight.pop(k, None))
+    task = _start_fetch(api_key, media_type, tmdb_id)
     try:
         fresh = await asyncio.wait_for(asyncio.shield(task), FETCH_WAIT_SECONDS)
     except asyncio.TimeoutError:
         return cached
     return cached if fresh is None else sanitize(fresh)
+
+
+def _iso(value: datetime) -> str:
+    return value.replace(microsecond=0).isoformat() + "Z"
+
+
+async def bulk_ratings(
+    db: AsyncSession, api_key: str | None, media_type: str, tmdb_ids: list[int],
+) -> dict[str, Any]:
+    """Every source for many titles, plus which titles are still to come.
+
+    Returns::
+
+        {"titles": {"550": {"ratings": {...}, "fetched_at": "2026-12-02T10:00:00Z"}},
+         "pending": [603], "has_api_key": True}
+
+    ``titles`` holds every title with a stored row (``ratings`` may be {} when
+    MDBList knows no value). ``pending`` lists titles that are missing or older
+    than BULK_FRESH_FOR and were not refreshed by this call (beyond the limit,
+    still running, failed lately, or paused); without an MDBList key nothing
+    can be fetched, so it stays empty.
+    """
+    ids = sorted(set(tmdb_ids))
+    # Plain values, no ORM objects: the transaction is ended below, before the
+    # wait, and nothing may lazy-load from it afterwards.
+    stored: dict[int, datetime] = {}
+    titles: dict[str, dict[str, Any]] = {}
+    if ids:
+        for tmdb_id, ratings, fetched_at in (await db.execute(
+            select(ExternalRating.tmdb_id, ExternalRating.ratings, ExternalRating.fetched_at).where(
+                ExternalRating.media_type == media_type, ExternalRating.tmdb_id.in_(ids),
+            )
+        )).all():
+            stored[tmdb_id] = fetched_at
+            titles[str(tmdb_id)] = {"ratings": sanitize(ratings), "fetched_at": _iso(fetched_at)}
+
+    now = utcnow()
+    due = [i for i in ids if i not in stored or now - stored[i] >= BULK_FRESH_FOR]
+    if not api_key:
+        return {"titles": titles, "pending": [], "has_api_key": False}
+
+    # A title whose fetch failed lately waits BULK_RETRY_AFTER_SECONDS;
+    # otherwise a few titles that always fail (MDBList 5xx, timeouts) would
+    # take the front of every call and starve all the others.
+    clock = time.monotonic()
+    for key in [k for k, at in _bulk_failed_at.items() if clock - at >= BULK_RETRY_AFTER_SECONDS]:
+        del _bulk_failed_at[key]
+    ready = [i for i in due if (media_type, i) not in _bulk_failed_at]
+    if not ready:
+        return {"titles": titles, "pending": due, "has_api_key": True}
+
+    # Missing titles first (nothing to show yet), then the oldest rows.
+    ready.sort(key=lambda i: (i in stored, stored.get(i, now), i))
+    batch = ready[:BULK_FETCH_LIMIT]
+    pending = set(due) - set(batch)
+
+    # Waiting on MDBList must not hold a pooled connection: end the read-only
+    # transaction first (fetches write through their own sessions).
+    await db.rollback()
+
+    tasks = {tmdb_id: _start_fetch(api_key, media_type, tmdb_id, bulk=True) for tmdb_id in batch}
+    done, _ = await asyncio.wait(set(tasks.values()), timeout=BULK_WAIT_SECONDS)
+    fetched_at = _iso(utcnow())
+    for tmdb_id, task in tasks.items():
+        fresh = None
+        if task in done and not task.cancelled() and task.exception() is None:
+            fresh = task.result()
+        if fresh is None:
+            # Still running, failed, or skipped by a pause: the old row (if
+            # any) stays in ``titles`` and the title is asked for again later.
+            pending.add(tmdb_id)
+        else:
+            # {} is a real answer (MDBList knows no rating), stored like any other.
+            titles[str(tmdb_id)] = {"ratings": sanitize(fresh), "fetched_at": fetched_at}
+    return {"titles": titles, "pending": sorted(pending), "has_api_key": True}
 
 
 async def cached_map(db: AsyncSession, source: str) -> tuple[dict[str, float], list[str], list[str]]:
