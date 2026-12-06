@@ -1,7 +1,7 @@
 """Seerr requests, always authenticated as the administrator-mapped user.
 
-The API key stays on Scrob. Never omit X-Api-User: Seerr would otherwise
-silently use its original administrator account and bypass user policies.
+The API key stays on Scrob. Requests always send X-Api-User to preserve user
+policies. Only admin-only account discovery uses the API key owner identity.
 """
 from urllib.parse import urlsplit
 
@@ -23,14 +23,16 @@ def _user(settings, user_id: int) -> int:
     return value
 
 
-async def _call(url: str, token: str, user_id: int, method: str, path: str, body=None):
+async def _call(url: str, token: str, user_id: int | None, method: str, path: str, body=None):
+    if user_id is None and (method != "GET" or not path.startswith("/user?")):
+        raise HTTPException(403, "A linked Seerr account is required")
     parsed = urlsplit(url)
     if parsed.username or parsed.password or parsed.query or parsed.fragment:
         raise HTTPException(422, "Use a Seerr base URL without credentials, query or fragment")
     try:
         async with httpx.AsyncClient(timeout=15.0, follow_redirects=False) as client:
             response = await client.request(method, f"{url.rstrip('/')}/api/v1{path}",
-                headers={"X-Api-Key": token, "X-Api-User": str(user_id)}, json=body)
+                headers={"X-Api-Key": token, **({"X-Api-User": str(user_id)} if user_id is not None else {})}, json=body)
         if response.status_code in (202, 409) and method == "POST":
             return {"duplicate": True}
         if response.status_code in (401, 403):
@@ -47,6 +49,31 @@ async def _call(url: str, token: str, user_id: int, method: str, path: str, body
     except (httpx.HTTPError, ValueError):
         # Do not expose upstream bodies, URLs, credentials or exception strings.
         raise HTTPException(503, "Seerr is unavailable; no alternative request service was used") from None
+
+
+async def list_users(url: str, token: str):
+    """Read-only connection test; return only account IDs and display names."""
+    users = []
+    seen = set()
+    for skip in range(0, 10000, 100):
+        data = await _call(url, token, None, "GET", f"/user?take=100&skip={skip}")
+        rows = data.get("results")
+        page_info = data.get("pageInfo")
+        total = page_info.get("results") if isinstance(page_info, dict) else None
+        if not isinstance(rows, list) or type(total) is not int or total < 0:
+            raise HTTPException(502, "Seerr returned an invalid account list")
+        for row in rows:
+            if not isinstance(row, dict) or type(row.get("id")) is not int or row["id"] <= 0 or row["id"] in seen:
+                raise HTTPException(502, "Seerr returned an invalid account list")
+            seen.add(row["id"])
+            name = next((row.get(key) for key in ("displayName", "username", "plexUsername", "jellyfinUsername", "email")
+                         if isinstance(row.get(key), str) and row[key].strip()), str(row["id"]))
+            users.append({"id": row["id"], "name": name})
+        if len(users) >= total:
+            return users
+        if len(rows) != 100:
+            break
+    raise HTTPException(502, "Seerr returned an incomplete account list")
 
 
 async def check_user(url: str, token: str, user_id: int):

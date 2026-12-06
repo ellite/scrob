@@ -312,6 +312,11 @@ class ApiKeyTestRequest(BaseModel):
     pin: Optional[SecretStr] = None  # TVDB subscriber PIN, ignored by other providers
 
 
+class SeerrConnectionTestRequest(BaseModel):
+    url: str
+    token: Optional[SecretStr] = None
+
+
 class ServiceConnectionTestRequest(BaseModel):
     url: str
     token: SecretStr

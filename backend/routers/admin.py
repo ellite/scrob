@@ -93,6 +93,32 @@ async def test_global_tvdb(
     return {"status": "ok"}
 
 
+@router.post("/settings/test-seerr")
+async def test_global_seerr(
+    body: schemas.SeerrConnectionTestRequest,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_admin),
+):
+    from core import seerr
+
+    response.headers["Cache-Control"] = "no-store"
+    url = await validate_service_url(body.url.strip(), "Seerr URL")
+    if not url:
+        raise HTTPException(422, "Seerr URL is required")
+    token = body.token.get_secret_value().strip() if body.token else ""
+    if not token:
+        # Never forward a stored key to a newly entered server address.
+        result = await db.execute(select(GlobalSettings).where(GlobalSettings.id == 1))
+        gs = result.scalar_one_or_none()
+        if not gs or (gs.seerr_url or "").rstrip("/") != url.rstrip("/"):
+            raise HTTPException(422, "Enter the Seerr API key when testing a new server URL")
+        token = gs.seerr_token
+    if not token:
+        raise HTTPException(422, "Seerr API key is required")
+    return {"status": "ok", "users": await seerr.list_users(url, token)}
+
+
 @router.patch("/settings", response_model=schemas.GlobalSettings)
 async def update_global_settings(
     body: schemas.GlobalSettings,

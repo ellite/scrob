@@ -1401,8 +1401,10 @@ const sonarrConfigured   = !!(settings.sonarr_url && settings.sonarr_token);
               class="bg-zinc-900 border border-zinc-800 rounded-2xl overflow-hidden"
               id="seerr-connection"
             >
-              <button
-                type="button"
+              <div
+                role="button"
+                tabindex="0"
+                onkeydown="if (event.target === this && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); this.click(); }"
                 class="collapsible-header w-full text-left flex items-center justify-between px-6 py-4 hover:bg-zinc-900/40 cursor-pointer transition-colors select-none"
                 data-target="seerr-body"
               >
@@ -1413,6 +1415,7 @@ const sonarrConfigured   = !!(settings.sonarr_url && settings.sonarr_token);
                   </div>
                 </div>
                 <div class="flex items-center gap-2">
+                  {globalSettings && <button type="button" id="test-seerr-settings" onclick="event.stopPropagation()" class="text-sm bg-zinc-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700 px-3 py-1.5 rounded-lg transition-colors cursor-pointer disabled:opacity-50">{m.admin_test_fetch()}</button>}
                   <svg
                     xmlns="http://www.w3.org/2000/svg"
                     fill="none"
@@ -1428,7 +1431,7 @@ const sonarrConfigured   = !!(settings.sonarr_url && settings.sonarr_token);
                     />
                   </svg>
                 </div>
-              </button>
+              </div>
               <div id="seerr-body" class="border-t border-zinc-800 hidden">
                 <div id="seerr-settings">
                   {globalSettings ? (
@@ -1531,22 +1534,16 @@ const sonarrConfigured   = !!(settings.sonarr_url && settings.sonarr_token);
                           <p class="text-sm text-zinc-400">
                             {m.admin_seerr_accounts_help()}
                           </p>
+                          <p id="seerr-test-status" role="status" class="hidden text-sm"></p>
                           <div class="grid gap-3">
                             {users.map((account) => (
-                              <label class="flex items-center justify-between gap-3 bg-zinc-950 border border-zinc-800 rounded-lg p-3">
-                                <span class="min-w-0 break-words">{account.username}</span>
-                                <input
-                                  type="number"
-                                  min="1"
-                                  step="1"
-                                  data-seerr-user={account.id}
-                                  aria-label={`${account.username} — ${m.admin_seerr_user_id()}`}
-                                  value={
-                                    globalSettings.seerr_users?.[String(account.id)] ?? ""
-                                  }
-                                  placeholder="ID"
-                                  class="w-24 shrink-0 bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2"
-                                />
+                              <label class="block space-y-3 bg-zinc-950 border border-zinc-800 rounded-lg p-3">
+                                <span class="block text-sm text-zinc-400">{m.admin_seerr_scrob_account()} <span class="font-medium text-zinc-100 break-words">{account.username}</span></span>
+                                <span class="block text-sm text-zinc-400">{m.admin_seerr_remote_account()}</span>
+                                <select data-seerr-user={account.id} aria-label={`${account.username} — ${m.admin_seerr_remote_account()}`} class="w-full min-w-0 bg-zinc-950 border border-zinc-800 rounded-lg px-4 py-3 text-zinc-100 focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all">
+                                  <option value="">{m.admin_seerr_unlinked()}</option>
+                                  {globalSettings.seerr_users?.[String(account.id)] && <option value={globalSettings.seerr_users[String(account.id)]} selected>{m.admin_seerr_saved_account({id: globalSettings.seerr_users[String(account.id)]})}</option>}
+                                </select>
                               </label>
                             ))}
                           </div>
@@ -2130,6 +2127,63 @@ const sonarrConfigured   = !!(settings.sonarr_url && settings.sonarr_token);
   const token = appData?.dataset.token ?? '';
 
 
+  const seerrPanel = document.getElementById('seerr-settings');
+  const seerrTestButton = document.getElementById('test-seerr-settings') as HTMLButtonElement | null;
+  const seerrTestStatus = document.getElementById('seerr-test-status');
+  let seerrTestGeneration = 0;
+  const seerrField = (name: string) => seerrPanel!.querySelector<HTMLInputElement>(`[name="${name}"]`)!;
+  for (const name of ['seerr_url', 'seerr_token']) {
+    seerrPanel?.querySelector(`[name="${name}"]`)?.addEventListener('input', () => {
+      seerrTestGeneration++;
+      seerrTestStatus?.classList.add('hidden');
+      // Names from an old server/key must not describe a new association.
+      seerrPanel?.querySelectorAll<HTMLSelectElement>('[data-seerr-user]').forEach(select => {
+        const selected = select.value;
+        select.replaceChildren(new Option(m.admin_seerr_unlinked(), ''));
+        if (selected) select.add(new Option(m.admin_seerr_saved_account({id: Number(selected)}), selected, true, true));
+      });
+    });
+  }
+  seerrTestButton?.addEventListener('click', async () => {
+    if (document.getElementById('seerr-body')?.classList.contains('hidden')) {
+      (document.querySelector('[data-target=seerr-body]') as HTMLElement)?.click();
+    }
+    const urlField = seerrField('seerr_url');
+    if (!urlField.reportValidity()) return;
+    const generation = ++seerrTestGeneration;
+    seerrTestButton.disabled = true;
+    seerrTestStatus!.textContent = m.admin_seerr_testing();
+    seerrTestStatus!.className = 'text-sm text-zinc-400';
+    try {
+      const response = await fetch('/api/proxy/admin/settings/test-seerr', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({url: urlField.value.trim(), token: seerrField('seerr_token').value.trim() || undefined}),
+      });
+      const result = await response.json();
+      if (generation !== seerrTestGeneration) return;
+      if (!response.ok) throw new Error(m.admin_seerr_test_failed());
+      seerrPanel!.querySelectorAll<HTMLSelectElement>('[data-seerr-user]').forEach(select => {
+        const selected = select.value;
+        select.replaceChildren(new Option(m.admin_seerr_unlinked(), ''));
+        result.users.forEach((user: {id: number; name: string}) => select.add(new Option(`${user.name} (#${user.id})`, String(user.id))));
+        if (selected && !result.users.some((user: {id: number}) => String(user.id) === selected)) {
+          select.add(new Option(m.admin_seerr_missing_account({id: Number(selected)}), selected));
+        }
+        select.value = selected;
+      });
+      seerrTestStatus!.textContent = m.admin_seerr_test_ok({count: result.users.length});
+      seerrTestStatus!.className = 'text-sm text-emerald-400';
+      // Testing is read-only: keep the typed key until settings are saved.
+    } catch (error) {
+      if (generation !== seerrTestGeneration) return;
+      seerrTestStatus!.textContent = m.admin_seerr_test_failed();
+      seerrTestStatus!.className = 'text-sm text-red-400';
+    } finally {
+      seerrTestButton.disabled = false;
+    }
+  });
+
   document.getElementById('save-seerr-settings')?.addEventListener('click', async () => {
     const panel = document.getElementById('seerr-settings')!;
     const inputs = Array.from(panel.querySelectorAll<HTMLInputElement>('input'));
@@ -2137,7 +2191,7 @@ const sonarrConfigured   = !!(settings.sonarr_url && settings.sonarr_token);
     const button = document.getElementById('save-seerr-settings') as HTMLButtonElement;
     const field = (name: string) => panel.querySelector<HTMLInputElement>(`[name="${name}"]`)!;
     const users: Record<string, number> = {};
-    panel.querySelectorAll<HTMLInputElement>('[data-seerr-user]').forEach(input => {
+    panel.querySelectorAll<HTMLSelectElement>('[data-seerr-user]').forEach(input => {
       if (input.value) users[input.dataset.seerrUser!] = Number(input.value);
     });
     const body: Record<string, unknown> = {

@@ -152,3 +152,83 @@ class SeerrRouteTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(HTTPException) as ctx:
                 await admin.update_global_settings(schemas.GlobalSettings(seerr_users={"7": 42, "8": 42}), None, None)
             self.assertEqual(ctx.exception.status_code, 422)
+
+
+class SeerrDiscoveryTests(unittest.IsolatedAsyncioTestCase):
+    transport = SeerrTests.transport
+
+    async def test_paginated_discovery_is_read_only_and_returns_only_names_and_ids(self):
+        calls = []
+        def handler(req):
+            calls.append(req)
+            self.assertEqual(req.method, "GET")
+            self.assertNotIn("X-Api-User", req.headers)
+            self.assertEqual(req.headers["X-Api-Key"], "secret")
+            skip = int(req.url.params["skip"])
+            rows = [{"id": i, "jellyfinUsername": f"user-{i}", "apiKey": "must-not-leak"}
+                    for i in range(skip + 1, min(skip + 101, 102))]
+            return httpx.Response(200, json={"results": rows, "pageInfo": {"results": 101}})
+        with self.transport(handler):
+            users = await seerr.list_users("https://seerr.example", "secret")
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(users), 101)
+        self.assertEqual(users[-1], {"id": 101, "name": "user-101"})
+        self.assertNotIn("must-not-leak", str(users))
+
+    async def test_invalid_or_incomplete_list_is_not_reported_successful(self):
+        for data in ({"ok": True}, {"pageInfo": "invalid", "results": []},
+                     {"pageInfo": {"results": 2}, "results": [{"id": 1}]},
+                     {"pageInfo": {"results": 1}, "results": [{"id": True}]}):
+            with self.subTest(data=data), self.transport(lambda req: httpx.Response(200, json=data)):
+                with self.assertRaises(HTTPException):
+                    await seerr.list_users("https://seerr.example", "secret")
+
+    async def test_owner_identity_is_forbidden_for_requests(self):
+        with patch("core.seerr.httpx.AsyncClient") as client:
+            with self.assertRaises(HTTPException):
+                await seerr._call("https://seerr.example", "secret", None, "POST", "/request", {})
+            client.assert_not_called()
+
+    async def test_test_route_uses_stored_key_without_writing(self):
+        from routers import admin
+        from fastapi import Response
+        from unittest.mock import AsyncMock
+        gs = settings()
+        db = SimpleNamespace(execute=AsyncMock(return_value=SimpleNamespace(scalar_one_or_none=lambda: gs)),
+                             commit=AsyncMock())
+        response = Response()
+        with patch.object(admin, "validate_service_url", AsyncMock(side_effect=lambda url, label: url.rstrip('/'))), \
+             patch("core.seerr.list_users", AsyncMock(return_value=[{"id":42,"name":"aerya"}])) as discover:
+            result = await admin.test_global_seerr(schemas.SeerrConnectionTestRequest(url=gs.seerr_url+'/'), response, db, object())
+        self.assertEqual(result, {"status":"ok", "users":[{"id":42,"name":"aerya"}]})
+        self.assertEqual(response.headers['Cache-Control'], 'no-store')
+        discover.assert_awaited_once_with(gs.seerr_url, gs.seerr_token)
+        db.commit.assert_not_awaited()
+
+    async def test_stored_key_is_not_sent_to_a_different_url(self):
+        from routers import admin
+        from fastapi import Response
+        from unittest.mock import AsyncMock
+        db = SimpleNamespace(execute=AsyncMock(return_value=SimpleNamespace(scalar_one_or_none=lambda: settings())))
+        with patch.object(admin, "validate_service_url", AsyncMock(return_value='https://other.example')), \
+             patch("core.seerr.list_users", AsyncMock()) as discover:
+            with self.assertRaises(HTTPException):
+                await admin.test_global_seerr(schemas.SeerrConnectionTestRequest(url='https://other.example'), Response(), db, object())
+            discover.assert_not_awaited()
+
+    async def test_new_key_is_used_without_saving_or_reading_settings(self):
+        from routers import admin
+        from fastapi import Response
+        from unittest.mock import AsyncMock
+        with patch.object(admin, "validate_service_url", AsyncMock(return_value='https://seerr.example')), \
+             patch("core.seerr.list_users", AsyncMock(return_value=[])) as discover:
+            body = schemas.SeerrConnectionTestRequest(url='https://seerr.example', token='fresh-key')
+            await admin.test_global_seerr(body, Response(), None, object())
+            discover.assert_awaited_once_with('https://seerr.example', 'fresh-key')
+            self.assertNotIn('fresh-key', repr(body))
+
+    def test_test_endpoint_is_admin_only(self):
+        from routers import admin
+        from dependencies import require_admin
+        import inspect
+        self.assertIs(inspect.signature(admin.test_global_seerr).parameters['_'].default.dependency, require_admin)
