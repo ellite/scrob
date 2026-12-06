@@ -17,7 +17,7 @@ Scrob syncs your libraries from **Jellyfin**, **Plex**, **Emby**, **Nuvio**, **A
 
 ## Seerr media requests
 
-Administrators can configure Seerr in **Connections → Media Managers → Seerr**. Enter the base URL without `/api/v1`, the API key, and each Scrob user's Seerr account ID from their Seerr profile URL. Saving verifies the mapped accounts. Leaving the key blank preserves the existing key. Users without a mapping cannot submit requests.
+Administrators can configure Seerr in **Connections → Media Managers → Seerr**. Enter the base URL without `/api/v1` and the API key, then use **Test and retrieve** to select each Scrob user's Seerr account by name. Testing does not save settings or send a request. Saving verifies the mapped accounts. Leaving the key blank preserves the existing key. Users without a mapping cannot submit requests.
 
 Movie and TV show requests from Scrob Web and compatible clients use the mapped Seerr account, preserving Seerr permissions, quotas and approval rules. The API key remains on the server. TV requests default to all seasons; the API also accepts a season selection. TVDB-only shows are not supported by this connector. Existing services configured in Seerr, including compatible SeerrCatalog endpoints, continue to handle approved requests.
 
