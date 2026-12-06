@@ -2979,7 +2979,7 @@ async def get_tvdb_show(
     gs = await _get_global_settings(db)
     settings_q = await db.execute(select(UserSettings).where(UserSettings.user_id == effective_user_id))
     settings = settings_q.scalar_one_or_none()
-    sonarr_cfg = None if getattr(gs, "seerr_enabled", False) else _effective_sonarr(settings, gs)
+    sonarr_cfg = None if (getattr(gs, "seerr_enabled", False) or getattr(gs, "seerrcatalog_enabled", False)) else _effective_sonarr(settings, gs)
     is_monitored = False
     request_enabled = sonarr_cfg is not None
     if sonarr_cfg:

@@ -312,6 +312,11 @@ class ApiKeyTestRequest(BaseModel):
     pin: Optional[SecretStr] = None  # TVDB subscriber PIN, ignored by other providers
 
 
+class SeerrCatalogConnectionTestRequest(BaseModel):
+    url: str
+    token: Optional[SecretStr] = None
+
+
 class SeerrConnectionTestRequest(BaseModel):
     url: str
     token: Optional[SecretStr] = None
@@ -562,6 +567,12 @@ class PublicProfileResponse(BaseModel):
 
 
 class GlobalSettings(BaseModel):
+    seerrcatalog_enabled: bool = False
+    seerrcatalog_url: Optional[str] = None
+    # Write-only: existing credentials never go back to web/mobile clients.
+    seerrcatalog_token: Optional[str] = Field(default=None, exclude=True, max_length=500)
+    seerrcatalog_users: Optional[dict[str, int]] = None
+
     seerr_enabled: bool = False
     seerr_url: Optional[str] = None
     # Write-only: existing credentials never go back to web/mobile clients.

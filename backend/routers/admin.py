@@ -93,6 +93,32 @@ async def test_global_tvdb(
     return {"status": "ok"}
 
 
+@router.post("/settings/test-seerrcatalog")
+async def test_global_seerrcatalog(
+    body: schemas.SeerrCatalogConnectionTestRequest,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_admin),
+):
+    from core import seerrcatalog
+
+    response.headers["Cache-Control"] = "no-store"
+    url = await validate_service_url(body.url.strip(), "SeerrCatalog URL")
+    if not url:
+        raise HTTPException(422, "SeerrCatalog URL is required")
+    token = body.token.get_secret_value().strip() if body.token else ""
+    if not token:
+        # Never forward a stored key to a newly entered server address.
+        result = await db.execute(select(GlobalSettings).where(GlobalSettings.id == 1))
+        gs = result.scalar_one_or_none()
+        if not gs or (gs.seerrcatalog_url or "").rstrip("/") != url.rstrip("/"):
+            raise HTTPException(422, "Enter the SeerrCatalog API key when testing a new server URL")
+        token = gs.seerrcatalog_token
+    if not token:
+        raise HTTPException(422, "SeerrCatalog API key is required")
+    return {"status": "ok", "users": await seerrcatalog.list_users(url, token)}
+
+
 @router.post("/settings/test-seerr")
 async def test_global_seerr(
     body: schemas.SeerrConnectionTestRequest,
@@ -137,7 +163,9 @@ async def update_global_settings(
 
     if "seerr_token" in body.model_fields_set:
         update_data["seerr_token"] = body.seerr_token.strip() if body.seerr_token else None
-    url_fields = {"radarr_url": "Radarr URL", "sonarr_url": "Sonarr URL", "seerr_url": "Seerr URL"}
+    if "seerrcatalog_token" in body.model_fields_set:
+        update_data["seerrcatalog_token"] = body.seerrcatalog_token.strip() if body.seerrcatalog_token else None
+    url_fields = {"seerrcatalog_url": "SeerrCatalog URL", "radarr_url": "Radarr URL", "sonarr_url": "Sonarr URL", "seerr_url": "Seerr URL"}
     for field, label in url_fields.items():
         if field in update_data and update_data[field]:
             update_data[field] = await validate_service_url(update_data[field], label)
@@ -162,6 +190,25 @@ async def update_global_settings(
             update_data.get("tvdb_api_key") or gs.tvdb_api_key
         ):
             raise HTTPException(status_code=400, detail="TVDB API key not configured")
+
+    # Destinations are explicit: never silently switch a request provider.
+    if update_data.get("seerr_enabled", getattr(gs, "seerr_enabled", False)) and update_data.get("seerrcatalog_enabled", getattr(gs, "seerrcatalog_enabled", False)):
+        raise HTTPException(422, "Disable Seerr before enabling SeerrCatalog, or disable SeerrCatalog before enabling Seerr")
+    from core import seerrcatalog
+    catalog_enabled = update_data.get("seerrcatalog_enabled", getattr(gs, "seerrcatalog_enabled", False))
+    catalog_url = update_data.get("seerrcatalog_url", getattr(gs, "seerrcatalog_url", None))
+    catalog_key = update_data.get("seerrcatalog_token", getattr(gs, "seerrcatalog_token", None))
+    catalog_users = update_data.get("seerrcatalog_users", getattr(gs, "seerrcatalog_users", None)) or {}
+    if any(not key.isdecimal() or int(key) <= 0 or str(int(key)) != key or value <= 0 for key, value in catalog_users.items()) or len(set(catalog_users.values())) != len(catalog_users):
+        raise HTTPException(422, "Each Scrob user must have a distinct valid SeerrCatalog account")
+    if catalog_enabled and not (catalog_url and catalog_key):
+        raise HTTPException(422, "SeerrCatalog URL and API key are required")
+    if catalog_enabled and any(key.startswith("seerrcatalog_") for key in update_data):
+        remote_ids = {user["id"] for user in await seerrcatalog.list_users(catalog_url, catalog_key)}
+        for local_id, remote_id in catalog_users.items():
+            result = await db.execute(select(User).where(User.id == int(local_id)))
+            if remote_id not in remote_ids or result.scalar_one_or_none() is None:
+                raise HTTPException(422, "Unknown account in SeerrCatalog mapping")
 
     from core import seerr
     enabled = update_data.get("seerr_enabled", getattr(gs, "seerr_enabled", False))

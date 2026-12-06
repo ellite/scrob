@@ -364,6 +364,9 @@ export interface AdminUser {
 }
 
 export interface GlobalSettings {
+  seerrcatalog_enabled: boolean;
+  seerrcatalog_url: string | null;
+  seerrcatalog_users: Record<string, number> | null;
   seerr_enabled: boolean;
   seerr_url: string | null;
   seerr_users: Record<string, number> | null;

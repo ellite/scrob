@@ -25,6 +25,7 @@ const BRAND_ICON_PATHS: Record<string, { fill: string; path: string }> = {
 // with the card's own copy when both render on one page.
 const RAW_ICON_SVGS: Record<string, string> = {
   // Icon by ValleBL, distributed by homarr-labs/dashboard-icons.
+  seerrcatalog: `<img src="/icons/seerrcatalog.svg" width="36" height="36" class="shrink-0" alt="SeerrCatalog" />`,
   seerr: `<img src="/icons/seerr.svg" width="36" height="36" class="shrink-0" alt="Seerr" />`,
   plex: `<svg width="36" height="36" viewBox="0 0 512 512" class="shrink-0"><title>Plex</title><rect width="512" height="512" fill="#282a2d" rx="15%"/><path fill="#e5a00d" d="M256 70H148l108 186-108 186h108l108-186z"/></svg>`,
   bingebase: `<svg width="36" height="36" viewBox="0 0 100 100" class="shrink-0"><title>Bingebase</title><defs><linearGradient id="bbBg" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#FF9333"/><stop offset="100%" stop-color="#FF6F00"/></linearGradient><linearGradient id="bbStar" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#FFFFFF"/><stop offset="100%" stop-color="#FFE0CC"/></linearGradient></defs><rect width="100" height="100" rx="18" fill="url(#bbBg)"/><g fill="url(#bbStar)"><polygon points="52.5,12 66,35 52.5,35"/><polygon points="21,43.5 56,38.5 86,33 59,57 66,88 47.5,58"/></g></svg>`,

@@ -286,6 +286,12 @@ async def enrich_with_state(
             if t == "movie": request_enabled_map[tid] = radarr_ready
             elif t == "series": request_enabled_map[tid] = sonarr_ready
 
+    if getattr(gs, "seerrcatalog_enabled", False):
+        from core.seerrcatalog import configured_user
+        ready = configured_user(gs, user_id) is not None
+        request_enabled_map = {item.get("tmdb_id"): ready for item in items if item.get("type") in ("movie", "series")}
+        radarr_cfg = sonarr_cfg = None
+
     if getattr(gs, "seerr_enabled", False):
         from core.seerr import configured_user
         ready = configured_user(gs, user_id) is not None
@@ -327,7 +333,7 @@ async def enrich_with_state(
 
     # --- Pending/rejected request state ---
     request_status_map: dict[int, str] = {}
-    if len(items) == 1 and not getattr(gs, "seerr_enabled", False):
+    if len(items) == 1 and not getattr(gs, "seerr_enabled", False) and not getattr(gs, "seerrcatalog_enabled", False):
         item = items[0]
         tid = item.get("tmdb_id")
         t   = item.get("type")
@@ -3959,6 +3965,12 @@ async def get_request_status(
     settings = settings_q.scalar_one_or_none()
     gs = await _get_global_settings(db)
 
+    if getattr(gs, "seerrcatalog_enabled", False):
+        from core import seerrcatalog
+        if not tmdb_id or media_type not in (MediaType.movie, MediaType.series):
+            raise HTTPException(422, "SeerrCatalog requires a TMDB movie or series ID")
+        return await seerrcatalog.media_status(gs, current_user.id, media_type.value, tmdb_id)
+
     if getattr(gs, "seerr_enabled", False):
         from core import seerr
         if not tmdb_id or media_type not in (MediaType.movie, MediaType.series):
@@ -4140,6 +4152,9 @@ async def request_series_by_tvdb(
     )
     settings = settings_q.scalar_one_or_none()
     gs = await _get_global_settings(db)
+    if getattr(gs, "seerrcatalog_enabled", False):
+        raise HTTPException(422, "SeerrCatalog requires a TMDB ID; TVDB-only shows are not supported")
+
     if getattr(gs, "seerr_enabled", False):
         raise HTTPException(422, "Seerr requires a TMDB ID; TVDB-only shows are not supported")
 
@@ -4187,6 +4202,13 @@ async def request_media(
     )
     settings = settings_q.scalar_one_or_none()
     gs = await _get_global_settings(db)
+
+    if getattr(gs, "seerrcatalog_enabled", False):
+        from core import seerrcatalog
+        if type not in (MediaType.movie, MediaType.series) or tmdb_id <= 0:
+            raise HTTPException(422, "SeerrCatalog requires a TMDB movie or series ID")
+        return await seerrcatalog.request_media(gs, current_user.id, type.value, tmdb_id,
+                                         overrides.seasons if overrides else None)
 
     if getattr(gs, "seerr_enabled", False):
         from core import seerr
