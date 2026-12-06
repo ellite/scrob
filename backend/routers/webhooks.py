@@ -884,6 +884,18 @@ async def _handle_unwatch_toggle(db: AsyncSession, user_id: int, media: Media) -
 
 # ── Jellyfin ───────────────────────────────────────────────────────────────────
 
+def _payload_user(payload: dict) -> dict:
+    """The top-level "User" object of a webhook payload, else {}.
+
+    Emby's Webhooks plugin names the user only there ("User": {"Name", "Id"});
+    its Session carries no UserId. Without reading it the other-user check
+    (#405) never fired for Emby, and every household member's plays landed on
+    the connection's account. Only a fallback - an explicit UserId/UserName
+    (Jellyfin) keeps priority."""
+    user = payload.get("User")
+    return user if isinstance(user, dict) else {}
+
+
 def parse_jellyfin_payload(payload: dict) -> dict | None:
     # Emby doesn't send NotificationType at all - its webhooks report the event
     # under "Event" (dotted, lowercase names like "playback.stop"), which the
@@ -947,8 +959,8 @@ def parse_jellyfin_payload(payload: dict) -> dict | None:
             "runtime_ticks": runtime_ticks or None,
             "is_paused": bool(play_state.get("IsPaused", False)),
             "session_id": session.get("Id") or session.get("PlaySessionId"),
-            "username": session.get("UserName") or payload.get("NotificationUsername", ""),
-            "server_user_id": session.get("UserId") or payload.get("UserId"),
+            "username": session.get("UserName") or payload.get("NotificationUsername") or _payload_user(payload).get("Name") or "",
+            "server_user_id": session.get("UserId") or payload.get("UserId") or _payload_user(payload).get("Id"),
             "quality": quality,
             # Authoritative "finished the item" signal for a stop event - trusted
             # over the computed position ratio above, which the auto-play race
@@ -999,8 +1011,8 @@ def parse_jellyfin_payload(payload: dict) -> dict | None:
         "runtime_ticks": runtime_ticks or None,
         "is_paused": bool(payload.get("IsPaused", False)),
         "session_id": payload.get("PlaySessionId") or payload.get("DeviceId"),
-        "username": payload.get("UserName") or payload.get("NotificationUsername", ""),
-        "server_user_id": payload.get("UserId"),
+        "username": payload.get("UserName") or payload.get("NotificationUsername") or _payload_user(payload).get("Name") or "",
+        "server_user_id": payload.get("UserId") or _payload_user(payload).get("Id"),
         "quality": {},
         # Only present on UserDataSaved events (manual watched/unwatched toggle,
         # rating change, favorite, etc. all raise this same notification type).
