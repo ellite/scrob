@@ -501,6 +501,9 @@ import { spoilerClasses } from "../lib/spoilers";
         <button id="drop-modal-hide" class="w-full px-4 py-2.5 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/20 text-amber-400 font-bold text-sm rounded-xl transition-all cursor-pointer active:scale-95">
           {m.drop_hide_from_next_up()}
         </button>
+        <button id="drop-modal-explore" class="w-full px-4 py-2.5 bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 font-bold text-sm rounded-xl transition-all cursor-pointer active:scale-95">
+          {m.drop_hide_from_explore()}
+        </button>
         <button id="drop-modal-drop" class="w-full px-4 py-2.5 bg-rose-600 hover:bg-rose-500 text-white font-bold text-sm rounded-xl transition-all cursor-pointer active:scale-95">
           {m.drop_drop()}
         </button>
@@ -1575,7 +1578,7 @@ import { spoilerClasses } from "../lib/spoilers";
       document.getElementById('drop-modal')!.classList.add('hidden');
     }
 
-    function openDropModal(mediaType: string, showId: string | undefined, mediaId: string, tmdbId?: string) {
+    function openDropModal(mediaType: string, showId: string | undefined, mediaId: string, tmdbId?: string, exploreHidden?: string, tvdbOnly = false) {
       const isSeries = mediaType === 'series';
       document.getElementById('drop-modal-title')!.textContent = isSeries ? m.drop_show_title() : m.drop_movie_title();
       document.getElementById('drop-modal-body')!.textContent = isSeries
@@ -1597,6 +1600,28 @@ import { spoilerClasses } from "../lib/spoilers";
           window.location.reload();
         } catch (err: any) {
           alertFromError(err, m.drop_hide_failed());
+        }
+      };
+
+      // Hide from / show in Explore (#187). Only the detail pages' action bar
+      // knows the current state (data-explore-hidden); Next Up and Continue
+      // Watching don't offer it. It goes by TMDB id, so a TVDB-only show
+      // (never in Explore) has nothing to hide.
+      const exploreBtn = document.getElementById('drop-modal-explore')!;
+      const isExploreHidden = exploreHidden === 'true';
+      exploreBtn.classList.toggle('hidden', exploreHidden === undefined || !tmdbId || tvdbOnly);
+      exploreBtn.textContent = isExploreHidden ? m.drop_show_in_explore() : m.drop_hide_from_explore();
+      exploreBtn.onclick = async () => {
+        closeDropModal();
+        try {
+          if (isExploreHidden) {
+            await apiFetch(`/media/explore/hide?tmdb_id=${tmdbId}&media_type=${mediaType}`, 'DELETE');
+          } else {
+            await apiFetch('/media/explore/hide', 'POST', { tmdb_id: Number(tmdbId), media_type: mediaType });
+          }
+          window.location.reload();
+        } catch (err: any) {
+          alertFromError(err, m.drop_explore_failed());
         }
       };
 
@@ -2673,7 +2698,7 @@ import { spoilerClasses } from "../lib/spoilers";
           return;
         }
 
-        openDropModal(mediaType, showId, mediaId, tmdbId);
+        openDropModal(mediaType, showId, mediaId, tmdbId, btn.dataset.exploreHidden, card.dataset.tvdbOnly === 'true');
       }
     });
   </script>

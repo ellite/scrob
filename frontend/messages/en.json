@@ -128,6 +128,9 @@
   "drop_hide_failed": "Failed to hide from Next Up",
   "drop_failed": "Failed to drop",
   "drop_undrop_failed": "Failed to undrop",
+  "drop_hide_from_explore": "Hide from Explore",
+  "drop_show_in_explore": "Show in Explore again",
+  "drop_explore_failed": "Failed to change Explore visibility",
   "customize_add_no_tags": "No tags found",
   "customize_add_to_sonarr": "Add to Sonarr",
   "customize_add_to_radarr": "Add to Radarr",
@@ -536,6 +539,8 @@
   "filter_dropped": "Dropped",
   "filter_dropped_option": "Dropped",
   "filter_not_dropped_option": "Not dropped",
+  "filter_explore_hidden": "Hidden from Explore",
+  "filter_explore_hidden_option": "Only hidden titles",
   "filter_status": "Status",
   "explore_tmdb_required_body": [
     {

@@ -31,6 +31,9 @@ interface Props {
   showDrop?: boolean;
   showId?: number | null;
   dropped?: boolean;
+  // Hidden from Explore (#187) - offered in the drop options modal only
+  // where a page passes the current state.
+  exploreHidden?: boolean;
   // Poster + title/subtitle shown in the shared rating popover's header, so
   // it's clear what's being rated once the modal dims the page behind it.
   ratingTitle?: string;
@@ -68,6 +71,7 @@ const {
   showDrop = false,
   showId = null,
   dropped = false,
+  exploreHidden,
   ratingTitle,
   ratingSubtitle,
   ratingPosterPath,
@@ -291,6 +295,7 @@ const dropTitle = dropped
         data-action="drop"
         data-show-id={showId != null ? String(showId) : ""}
         data-dropped={String(dropped)}
+        data-explore-hidden={exploreHidden === undefined ? undefined : String(exploreHidden)}
         data-state={dropped ? "active" : "inactive"}
         title={dropTitle}
         class={`${btn} ${btnW} border-l border-zinc-800/60 ${dropCls}`}

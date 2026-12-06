@@ -128,6 +128,9 @@
   "drop_hide_failed": "Falha ao ocultar de Seguintes",
   "drop_failed": "Falha ao abandonar",
   "drop_undrop_failed": "Falha ao reverter o abandono",
+  "drop_hide_from_explore": "Ocultar de Explorar",
+  "drop_show_in_explore": "Mostrar novamente em Explorar",
+  "drop_explore_failed": "Falha ao alterar a visibilidade em Explorar",
   "customize_add_no_tags": "Nenhuma etiqueta encontrada",
   "customize_add_to_sonarr": "Adicionar ao Sonarr",
   "customize_add_to_radarr": "Adicionar ao Radarr",
@@ -536,6 +539,8 @@
   "filter_dropped": "Abandonados",
   "filter_dropped_option": "Abandonado",
   "filter_not_dropped_option": "Não abandonado",
+  "filter_explore_hidden": "Ocultos de Explorar",
+  "filter_explore_hidden_option": "Apenas títulos ocultos",
   "filter_status": "Estado",
   "explore_tmdb_required_body": [
     {
