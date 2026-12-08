@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from core import trakt as trakt_client
 from core.enrichment import enrich_media, is_unmapped_tvdb_episode, create_media_safely
 from core.identity import coerce_id
-from core.rating_scale import to_whole_rating
+from core.rating_scale import keeps_local_half, to_whole_rating
 from core.native_watchlist import split_key, sync_service_watchlist, watchlist_lock
 from core.watchlist_reconcile import media_key
 from core.trakt_export import MAX_TOTAL_SIZE, TraktExportData, parse_trakt_export
@@ -477,7 +477,8 @@ def _apply_imported_rating(
     rated_at = _trakt_rated_at(item.get("rated_at"))
     key = (media.id, season_number)
     current = existing.get(key)
-    if current and current.rating == rating_value:
+    # A local half point comes back from Trakt rounded (7.5 -> 8): keep it.
+    if current and (current.rating == rating_value or keeps_local_half(current.rating, rating_value)):
         current.rated_at = rated_at
         return False
     if current:

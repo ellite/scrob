@@ -5,6 +5,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { isLeftHalf, ratingSteps, starHalfClass, starHalfSvg } from "../src/lib/ratingStars.ts";
+import { ratingBars } from "../src/lib/stats/ratingBars.ts";
 
 const frontendRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const source = (file) => readFile(path.join(frontendRoot, "src", file), "utf8");
@@ -56,6 +57,20 @@ test("the rating popover builds its stars from the half steps", async () => {
   // The click still posts the step value itself, so 7.5 reaches /ratings.
   assert.match(base, /rating: i \}/);
   assert.doesNotMatch(base, /for \(let i = 1; i <= 10; i\+\+\)/);
+});
+
+test("the stats chart counts a half point towards its whole star", () => {
+  const bars = ratingBars([{ rating: 7, count: 2 }, { rating: 7.5, count: 3 }, { rating: 10, count: 1 }, { rating: 0.5, count: 1 }]);
+  assert.equal(bars.length, 10);
+  assert.deepEqual(bars.map((b) => b.rating), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  assert.equal(bars[6].count, 5);
+  assert.equal(bars[9].count, 1);
+  assert.equal(bars[0].count, 1);
+});
+
+test("the stats chart uses the whole-star bars", async () => {
+  const charts = await source("lib/stats/charts.ts");
+  assert.match(charts, /const fullDist = ratingBars\(data\.rating_distribution\);/);
 });
 
 test("star numbers print only under the right halves", async () => {

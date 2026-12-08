@@ -17,3 +17,18 @@ def to_whole_rating(rating: float) -> int:
     directions.
     """
     return max(1, min(10, math.floor(rating + 0.5)))
+
+
+def keeps_local_half(local: float | None, remote: float) -> bool:
+    """True when an integer-only service sends back what we pushed for a half point.
+
+    A local 7.5 goes to Trakt as 8; the next pull must not turn it into 8.
+    Only for pulls from services that store whole numbers - a remote 7 still
+    replaces a local 7.5, and whole local ratings are never affected.
+    """
+    return local is not None and local % 1 != 0 and to_whole_rating(local) == remote
+
+
+def rating_for_export(rating: float) -> int | float:
+    """Whole ratings stay integers (Trakt's export shape); half points are kept."""
+    return int(rating) if float(rating).is_integer() else rating
