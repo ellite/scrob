@@ -1084,7 +1084,8 @@ class StremioLinkReconnectTests(unittest.IsolatedAsyncioTestCase):
             scalars=lambda: SimpleNamespace(all=lambda: [movie]),
         )
         existing_result = SimpleNamespace(
-            all=lambda: [(10, datetime(2026, 8, 13, 10, 0, 0))],
+            # (media_id, watched_at, original_watched_at)
+            all=lambda: [(10, datetime(2026, 8, 13, 10, 0, 0), None)],
         )
         rewatch_media_result = SimpleNamespace(scalar_one_or_none=lambda: None)
         db = SimpleNamespace(
@@ -1123,7 +1124,8 @@ class StremioLinkReconnectTests(unittest.IsolatedAsyncioTestCase):
             scalars=lambda: SimpleNamespace(all=lambda: [movie]),
         )
         existing_result = SimpleNamespace(
-            all=lambda: [(10, datetime(2026, 8, 13, 10, 0, 0))],
+            # (media_id, watched_at, original_watched_at)
+            all=lambda: [(10, datetime(2026, 8, 13, 10, 0, 0), None)],
         )
         # get_dedup_window_minutes's UserSettings lookup (#390) - no configured
         # override for this test.

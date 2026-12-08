@@ -901,6 +901,8 @@
   ],
   "history_delete_selected_body": "Elles seront retirées de votre historique de visionnage. Cette action est irréversible.",
   "history_delete_selected_failed": "Échec - réessayer",
+  "history_redate_selected": "Changer la date",
+  "history_redate_selected_title": "Nouvelle date pour les entrées sélectionnées",
   "dropped_page_title": "Abandonnés",
   "dropped_summary": [
     {

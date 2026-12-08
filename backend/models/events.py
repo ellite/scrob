@@ -46,6 +46,12 @@ class WatchEvent(Base):
     # before it was tracked. Unlike origin, which only exists to stop a cloud
     # service's push echoing a play back to it, this is purely informational.
     source           : Mapped[Optional[str]]   = mapped_column(String(16), nullable=True)
+    # watched_at as it was before the user first moved this play to another
+    # date (POST /history/events/redate); NULL if never moved, or if the date
+    # was unknown then. The play's source still reports it at this time, so
+    # every sync/import that recognises a known play by its time counts it as
+    # known too - otherwise the play would come back as a second watch.
+    original_watched_at : Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
 
     user  : Mapped["User"]  = relationship(back_populates="watch_events")
     media : Mapped["Media"] = relationship(back_populates="watch_events")

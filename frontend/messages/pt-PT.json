@@ -901,6 +901,8 @@
   ],
   "history_delete_selected_body": "Isto remove-os do seu histórico de visualização. Não pode ser anulado.",
   "history_delete_selected_failed": "Falhou - tentar de novo",
+  "history_redate_selected": "Alterar data",
+  "history_redate_selected_title": "Nova data para as entradas selecionadas",
   "dropped_page_title": "Abandonados",
   "dropped_summary": [
     {

@@ -3107,6 +3107,52 @@ async def delete_events_bulk(
     return {"status": "ok", "deleted": deleted.rowcount}
 
 
+class BulkRedateEventsRequest(BaseModel):
+    ids: list[int] = Field(min_length=1, max_length=1000)
+    watched_at: datetime
+
+
+@router.post("/events/redate")
+async def redate_events_bulk(
+    body: BulkRedateEventsRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user_or_api_key),
+):
+    """Move many watch events to one new date/time at once (history
+    multi-select, #406). Ids that don't exist or belong to someone else are
+    ignored, like the bulk delete."""
+    watched_at = body.watched_at
+    if watched_at.tzinfo is not None:
+        watched_at = watched_at.astimezone(timezone.utc).replace(tzinfo=None)
+    result = await db.execute(
+        select(WatchEvent).where(
+            WatchEvent.id.in_(list(set(body.ids))),
+            WatchEvent.user_id == current_user.id,
+        )
+    )
+    updated = 0
+    for event in result.scalars().all():
+        if event.watched_at == watched_at:
+            continue
+        # The play's source (Plex, Trakt, Nuvio, ...) still reports it at its
+        # old time, and syncs recognise known plays by time - remember the
+        # first one so they keep counting it as known instead of adding it
+        # back. A later move keeps that first time.
+        if event.original_watched_at is None:
+            event.original_watched_at = event.watched_at
+        event.watched_at = watched_at
+        # A webhook's estimated time would otherwise be "corrected" back by
+        # the next Plex history backfill.
+        event.provisional = False
+        updated += 1
+    await db.commit()
+
+    # No _push_watch_state: the items stay watched, and the outbound pushes
+    # can only add a play, not move one. The scheduled Trakt push skips a
+    # play Trakt still holds at its original time (routers/trakt.py).
+    return {"status": "ok", "updated": updated}
+
+
 @router.delete("")
 async def clear_history(
     db: AsyncSession = Depends(get_db),
