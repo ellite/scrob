@@ -261,7 +261,7 @@ const baseUrl = historyUrl();
 
   <div
     id="history-select-bar"
-    class="hidden fixed left-1/2 -translate-x-1/2 bottom-20 md:bottom-6 z-50 items-center gap-2 sm:gap-3 bg-zinc-900 border border-zinc-700 rounded-2xl shadow-2xl px-4 py-3"
+    class="hidden fixed left-1/2 -translate-x-1/2 bottom-20 md:bottom-6 z-50 items-center justify-center flex-wrap gap-2 sm:gap-3 w-max max-w-[calc(100vw-1rem)] bg-zinc-900 border border-zinc-700 rounded-2xl shadow-2xl px-4 py-3"
   >
     <!-- Sits just above the bar at the bar's width, so the bar's own buttons never move. -->
     <form id="history-redate-panel" class="hidden absolute left-0 right-0 bottom-full mb-2 flex-wrap items-center gap-2 bg-zinc-900 border border-zinc-700 rounded-2xl shadow-2xl px-4 py-3">
@@ -271,7 +271,7 @@ const baseUrl = historyUrl();
     </form>
     <span id="history-select-count" class="text-sm font-medium text-zinc-300 whitespace-nowrap">{m.history_selected_count({ count: 0 })}</span>
     <button id="history-select-cancel" type="button" class="px-3 py-1.5 rounded-full text-sm font-medium bg-zinc-800 text-zinc-300 hover:text-zinc-100 cursor-pointer">{m.common_cancel()}</button>
-    <button id="history-select-redate" type="button" class="whitespace-nowrap px-3 py-1.5 rounded-full text-sm font-medium bg-zinc-800 text-zinc-100 hover:bg-zinc-700 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer" disabled>{m.history_redate_selected()}</button>
+    <button id="history-select-redate" type="button" aria-expanded="false" aria-controls="history-redate-panel" class="whitespace-nowrap px-3 py-1.5 rounded-full text-sm font-medium bg-zinc-800 text-zinc-100 hover:bg-zinc-700 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer" disabled>{m.history_redate_selected()}</button>
     <button id="history-select-delete" type="button" class="px-3 py-1.5 rounded-full text-sm font-medium bg-red-600 text-white hover:bg-red-500 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer" disabled>{m.common_delete()}</button>
   </div>
 </Base>
@@ -449,6 +449,7 @@ const baseUrl = historyUrl();
   function showRedate(on: boolean) {
     redatePanel?.classList.toggle('hidden', !on);
     redatePanel?.classList.toggle('flex', on);
+    redateBtn?.setAttribute('aria-expanded', String(on));
     if (on && redateInput) {
       // Local "now" for the datetime-local input, like the watch picker.
       const d = new Date();
@@ -539,6 +540,16 @@ const baseUrl = historyUrl();
   });
 
   redateBtn?.addEventListener('click', () => showRedate(redatePanel?.classList.contains('hidden') ?? false));
+
+  // Escape closes the date row and hands focus back to the button that opened it.
+  redatePanel?.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    e.preventDefault();
+    // Only the row closes; the document-level Escape would also leave select mode.
+    e.stopPropagation();
+    showRedate(false);
+    redateBtn?.focus();
+  });
 
   redatePanel?.addEventListener('submit', async (e) => {
     e.preventDefault();

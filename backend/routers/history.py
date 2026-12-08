@@ -3137,7 +3137,10 @@ async def redate_events_bulk(
         # The play's source (Plex, Trakt, Nuvio, ...) still reports it at its
         # old time, and syncs recognise known plays by time - remember the
         # first one so they keep counting it as known instead of adding it
-        # back. A later move keeps that first time.
+        # back. A later move keeps that first time. A play whose date was
+        # unknown has nothing to remember on the first move (stores None);
+        # the second move then stores the date set by the first (unknown ->
+        # B -> C keeps B), so only that first move is left unprotected.
         if event.original_watched_at is None:
             event.original_watched_at = event.watched_at
         event.watched_at = watched_at
