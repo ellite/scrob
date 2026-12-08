@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from core import trakt as trakt_client
 from core.enrichment import enrich_media, is_unmapped_tvdb_episode, create_media_safely
 from core.identity import coerce_id
+from core.rating_scale import to_whole_rating
 from core.native_watchlist import split_key, sync_service_watchlist, watchlist_lock
 from core.watchlist_reconcile import media_key
 from core.trakt_export import MAX_TOTAL_SIZE, TraktExportData, parse_trakt_export
@@ -1988,7 +1989,7 @@ async def _run_trakt_push(user_id: int, job_id: int) -> None:
                     media = media_by_id.get(media_id)
                     if not media or not media.tmdb_id:
                         continue
-                    rounded = max(1, min(10, round(rating)))
+                    rounded = to_whole_rating(rating)
                     if season_number is not None:
                         season_tmdb_id = season_tmdb_ids.get(key)
                         if not season_tmdb_id:

@@ -437,7 +437,7 @@ import { spoilerClasses } from "../lib/spoilers";
         </div>
       </div>
       <div class="px-6 py-7">
-        <div id="rating-stars" class="flex items-center justify-center gap-2"></div>
+        <div id="rating-stars" class="flex items-center justify-center"></div>
       </div>
       <div class="border-t border-zinc-800">
         <button id="rating-remove" class="hidden w-full px-3 py-2.5 text-sm text-red-400 hover:bg-zinc-800 transition flex items-center justify-center gap-2 cursor-pointer">
@@ -1176,6 +1176,7 @@ import { spoilerClasses } from "../lib/spoilers";
     }
 
     // ── Rating popover ─────────────────────────────────────────────────────────
+    import { ratingSteps, starHalfClass, starHalfSvg } from '../lib/ratingStars';
     let _activeRatingBtn: HTMLElement | null = null;
     // A post-watch rate prompt (#177) waiting for a user-opened rating popover
     // to close first. Latest-wins: at most one held, since finishing two
@@ -1239,21 +1240,17 @@ import { spoilerClasses } from "../lib/spoilers";
 
       removeBtn.classList.toggle('hidden', currentRating == null);
 
-      // Build 5 stars with hover support (each click = value * 2 on 0-10 scale)
+      // Build 10 stars from 20 half-star buttons with hover support (0.5 steps on the 0-10 scale)
       starsEl.innerHTML = '';
-      for (let i = 1; i <= 10; i++) {
+      for (const i of ratingSteps()) {
         const half = document.createElement('button');
-        half.className = [
-          'w-5 h-5 transition-colors cursor-pointer',
-          i <= (currentRating ?? 0) ? 'text-amber-400' : 'text-zinc-400',
-        ].join(' ');
-        half.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="w-5 h-5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>`;
+        half.className = starHalfClass(i, currentRating ?? 0);
+        half.innerHTML = starHalfSvg(i);
         half.dataset.value = String(i);
+        half.setAttribute('aria-label', formatRating(i));
         half.addEventListener('mouseover', () => {
           starsEl.querySelectorAll<HTMLElement>('[data-value]').forEach(s => {
-            s.className = Number(s.dataset.value) <= i
-              ? 'w-5 h-5 transition-colors cursor-pointer text-amber-400'
-              : 'w-5 h-5 transition-colors cursor-pointer text-zinc-400';
+            s.className = starHalfClass(Number(s.dataset.value), i);
           });
         });
         half.addEventListener('click', async () => {
@@ -1292,9 +1289,7 @@ import { spoilerClasses } from "../lib/spoilers";
       starsEl.onmouseleave = () => {
         const saved = currentRating ?? 0;
         starsEl.querySelectorAll<HTMLElement>('[data-value]').forEach(s => {
-          s.className = Number(s.dataset.value) <= saved
-            ? 'w-5 h-5 transition-colors cursor-pointer text-amber-400'
-            : 'w-5 h-5 transition-colors cursor-pointer text-zinc-400';
+          s.className = starHalfClass(Number(s.dataset.value), saved);
         });
       };
 
