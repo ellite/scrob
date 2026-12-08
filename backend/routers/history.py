@@ -1403,6 +1403,44 @@ def _season_episode_count(show: Media | None, season_number: int | None) -> int 
     return None
 
 
+def _next_up_label_for(media: Media) -> str | None:
+    """_next_up_label for one Next Up episode, corrected with the show's own
+    airing data (#195). TMDB lists only the aired episodes of some running
+    seasons (talk, daily, reality, anime), so the season's episode_count can
+    equal the last aired episode week after week. last_episode_to_air.episode_type
+    is the authoritative signal when present; next_episode_to_air proves the
+    season goes on. Reads only the stored tmdb_data (no extra call).
+    """
+    season, episode = media.season_number, media.episode_number
+    if not season or not episode:
+        return None
+    label = _next_up_label(season, episode, _season_episode_count(media.show, season))
+    if label == "new_season":
+        return label
+    data = (media.show.tmdb_data or {}) if media.show else {}
+    last = data.get("last_episode_to_air") or {}
+    if last.get("season_number") == season and last.get("episode_number") == episode:
+        episode_type = last.get("episode_type")
+        if episode_type == "finale":
+            return "season_finale"
+        if episode_type:
+            return None
+    nxt = data.get("next_episode_to_air") or {}
+    if nxt.get("season_number") == season and (nxt.get("episode_number") or 0) > episode:
+        return None
+    return label
+
+
+def _clear_label_for_custom_order(items: list[dict]) -> None:
+    """The label is computed from TMDB's aired numbering; a card on another
+    episode order (#174) shows different numbers, so it gets no label rather
+    than a contradicting one ("S01E13 - New season")."""
+    for item in items:
+        order = item.get("show_episode_order")
+        if order and order != "tmdb:aired":
+            item["next_up_label"] = None
+
+
 _NEXT_UP_DATE_RECHECK_DAYS = 7
 
 
@@ -1882,10 +1920,7 @@ async def get_next_up(
 
     items = [_format_media_item(m) for m in next_up]
     for media, item in zip(next_up, items):
-        item["next_up_label"] = _next_up_label(
-            media.season_number, media.episode_number,
-            _season_episode_count(media.show, media.season_number),
-        )
+        item["next_up_label"] = _next_up_label_for(media)
         item["next_up_hidden"] = item.get("show_id") in hidden_set
         item["dropped"] = item.get("show_id") in dropped_show_ids
         show_stats = remaining_stats.get(item.get("show_id"))
@@ -1894,6 +1929,7 @@ async def get_next_up(
             item["remaining_runtime"] = show_stats["remaining_runtime"]
     if items:
         await enrich_with_state(db, current_user.id, items)
+        _clear_label_for_custom_order(items)
         # After enrichment, which stamps every episode item with that
         # episode's own last_watched_at (null for an unwatched next-up one).
         _attach_show_last_watched(items, last_watched_at)

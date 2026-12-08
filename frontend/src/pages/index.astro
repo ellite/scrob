@@ -245,7 +245,7 @@ const discoverBackdropUrl = discoverPick?.backdrop_path
                 </span>
               )}
               {heroStatus && (
-                <span class={`inline-block text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border whitespace-nowrap mb-3 ml-2 text-xs backdrop-blur-sm ${heroStatus.classes}`}>
+                <span class={`inline-block text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border whitespace-nowrap mb-3 backdrop-blur-sm ${episodeLabel ? "ml-2" : ""} ${heroStatus.classes}`}>
                   {heroStatus.text}
                 </span>
               )}
