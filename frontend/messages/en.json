@@ -123,7 +123,7 @@
   "rewatch_start_failed": "Failed to start rewatch",
   "drop_show_title": "Drop Show",
   "drop_movie_title": "Drop Movie",
-  "drop_show_body": "Drop marks this show as abandoned: it is removed from Next Up, Calendar, and recommendations. Your watch history is kept. If enabled in Settings, it is also marked as dropped on connected services.",
+  "drop_show_body": "Drop marks this show as abandoned: it is removed from Next Up, Calendar, and recommendations. Your watch history is kept. If enabled under Connections, it is also marked as dropped on connected services.",
   "drop_hide_body": "Hide only removes this show from Next Up. It is not marked as abandoned, and your watch history is unchanged.",
   "drop_movie_body": "Dropping hides this movie from Continue Watching and recommendations, without touching your watch history.",
   "drop_hide_failed": "Failed to hide from Next Up",

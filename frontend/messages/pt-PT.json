@@ -123,7 +123,7 @@
   "rewatch_start_failed": "Falha ao iniciar a revisão",
   "drop_show_title": "Abandonar série",
   "drop_movie_title": "Abandonar filme",
-  "drop_show_body": "Abandonar marca esta série como abandonada: é removida de Seguintes, do Calendário e das recomendações. O seu histórico de visualização é mantido. Se estiver ativado nas Definições, é também marcada como abandonada nos serviços ligados.",
+  "drop_show_body": "Abandonar marca esta série como abandonada: é removida de Seguintes, do Calendário e das recomendações. O seu histórico de visualização é mantido. Se estiver ativado em Ligações, é também marcada como abandonada nos serviços ligados.",
   "drop_hide_body": "Ocultar apenas remove esta série de Seguintes. Não é marcada como abandonada e o seu histórico de visualização não é alterado.",
   "drop_movie_body": "Abandonar oculta este filme de Continuar a ver e das recomendações, sem alterar o seu histórico de visualização.",
   "drop_hide_failed": "Falha ao ocultar de Seguintes",
