@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, patch
 os.environ.setdefault("SECRET_KEY", "test-secret")
 os.environ.setdefault("DATABASE_URL", "postgresql+asyncpg://test:test@localhost/test")
 
-from routers.history import _refresh_next_episode_air_dates, _attach_show_last_watched, _compute_next_episode, _filter_completed_next_up, _group_last_watched, _has_aired, _has_confirmed_air_date, _next_up_needs_live_fetch, _progress_percentages, _remaining_episode_stats, _stream_next_up_refresh, _next_episode_candidates_stmt, _last_watched_per_show_stmt, _next_up_gap_show_ids, _snapshot_says_unaired
+from routers.history import _refresh_next_episode_air_dates, _attach_show_last_watched, _compute_next_episode, _filter_completed_next_up, _group_last_watched, _has_aired, _has_confirmed_air_date, _next_up_needs_live_fetch, _progress_percentages, _remaining_episode_stats, _stream_next_up_refresh, _next_episode_candidates_stmt, _last_watched_per_show_stmt, _next_up_gap_show_ids, _snapshot_says_unaired, _next_up_label, _season_episode_count
 from core.rewatch import capped_season_episode_counts
 
 
@@ -855,3 +855,46 @@ class RefreshNextEpisodeAirDatesTests(unittest.IsolatedAsyncioTestCase):
         db, _ = await self._run(ep, RuntimeError("boom"))
         self.assertEqual(ep.release_date, "2026-09-20")
         db.commit.assert_not_awaited()
+
+
+class NextUpLabelTests(unittest.TestCase):
+    """Feature #195: coloured status label ("New season" / "Season finale")."""
+
+    def test_first_episode_of_later_season_is_new_season(self):
+        self.assertEqual(_next_up_label(2, 1, 10), "new_season")
+        self.assertEqual(_next_up_label(5, 1, None), "new_season")
+
+    def test_first_episode_of_first_season_gets_no_label(self):
+        self.assertIsNone(_next_up_label(1, 1, 10))
+
+    def test_last_episode_is_season_finale(self):
+        self.assertEqual(_next_up_label(1, 10, 10), "season_finale")
+
+    def test_ordinary_episode_has_no_label(self):
+        self.assertIsNone(_next_up_label(2, 4, 10))
+
+    def test_unknown_season_count_never_guesses_a_finale(self):
+        self.assertIsNone(_next_up_label(1, 10, None))
+        self.assertIsNone(_next_up_label(1, 10, 0))
+
+    def test_one_episode_season_is_new_season_not_finale(self):
+        self.assertEqual(_next_up_label(3, 1, 1), "new_season")
+        self.assertIsNone(_next_up_label(1, 1, 1))
+
+    def test_specials_and_missing_numbers_get_no_label(self):
+        self.assertIsNone(_next_up_label(0, 1, 5))
+        self.assertIsNone(_next_up_label(0, 5, 5))
+        self.assertIsNone(_next_up_label(None, 1, 5))
+        self.assertIsNone(_next_up_label(1, None, 5))
+
+    def test_season_episode_count_reads_full_tmdb_count(self):
+        show = SimpleNamespace(tmdb_data={"seasons": [
+            {"season_number": 1, "episode_count": 8},
+            {"season_number": 2, "episode_count": 10},
+        ]})
+        self.assertEqual(_season_episode_count(show, 2), 10)
+        self.assertIsNone(_season_episode_count(show, 3))
+
+    def test_season_episode_count_without_metadata(self):
+        self.assertIsNone(_season_episode_count(None, 1))
+        self.assertIsNone(_season_episode_count(SimpleNamespace(tmdb_data=None), 1))

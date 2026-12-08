@@ -1377,6 +1377,32 @@ async def _next_up_remaining_stats(
     return stats
 
 
+def _next_up_label(season_number: int | None, episode_number: int | None, season_episode_count: int | None) -> str | None:
+    """Status label for a Next Up item (#195): "new_season" for episode 1 of
+    season 2 or later, "season_finale" for the last episode of a season, else None.
+
+    season_episode_count is the season's full episode count from TMDB (including
+    episodes that haven't aired yet), so the last aired episode of a season that
+    is still airing is not mistaken for its finale. Specials (season 0) and
+    one-episode seasons never get a finale label. A missing count yields no
+    finale label rather than a guess.
+    """
+    if not season_number or not episode_number:
+        return None
+    if episode_number == 1 and season_number > 1:
+        return "new_season"
+    if season_episode_count and season_episode_count > 1 and episode_number == season_episode_count:
+        return "season_finale"
+    return None
+
+
+def _season_episode_count(show: Media | None, season_number: int | None) -> int | None:
+    for s in ((show.tmdb_data or {}).get("seasons") or []) if show else []:
+        if s.get("season_number") == season_number:
+            return s.get("episode_count")
+    return None
+
+
 _NEXT_UP_DATE_RECHECK_DAYS = 7
 
 
@@ -1855,7 +1881,11 @@ async def get_next_up(
     )
 
     items = [_format_media_item(m) for m in next_up]
-    for item in items:
+    for media, item in zip(next_up, items):
+        item["next_up_label"] = _next_up_label(
+            media.season_number, media.episode_number,
+            _season_episode_count(media.show, media.season_number),
+        )
         item["next_up_hidden"] = item.get("show_id") in hidden_set
         item["dropped"] = item.get("show_id") in dropped_show_ids
         show_stats = remaining_stats.get(item.get("show_id"))

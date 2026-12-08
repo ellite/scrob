@@ -945,6 +945,8 @@
   "next_up_empty": "Nada para ver a seguir.",
   "next_up_empty_hint": "Comece a ver uma série para ver aqui os seus próximos episódios.",
   "next_up_restore": "Repor em Seguintes",
+  "next_up_label_new_season": "Nova temporada",
+  "next_up_label_season_finale": "Final de temporada",
   "next_up_hide_or_drop": "Ocultar ou abandonar esta série",
   "next_up_refresh_progress": [
     {

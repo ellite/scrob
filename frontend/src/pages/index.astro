@@ -8,7 +8,7 @@ import { spoiler } from "../lib/spoilers";
 import CardActionBar from "../components/CardActionBar.astro";
 import { resolveHomeSections, type HomeSectionKey } from "../lib/homeSections";
 import { api, type ContinueWatchingItem, type MediaItem, tmdbImageUrl } from "../lib/api";
-import { formatEpisodesLeft } from "../lib/media-format";
+import { formatEpisodesLeft, nextUpLabel } from "../lib/media-format";
 import { episodeHref } from "../lib/episodeHref";
 import { m } from "../paraglide/messages.js";
 import { formatRating } from "../lib/format";
@@ -207,6 +207,7 @@ const discoverBackdropUrl = discoverPick?.backdrop_path
     const episodeLabel = hero.season_number != null && hero.episode_number != null
       ? m.home_episode_label({ season: hero.season_number, episode: hero.episode_number })
       : null;
+    const heroStatus = nextUpLabel(hero.next_up_label);
     const rawBackdrop = hero.backdrop_path || hero.show_backdrop_path;
     const heroBackdrop = tmdbImageUrl(rawBackdrop, "w1280");
     return (
@@ -241,6 +242,11 @@ const discoverBackdropUrl = discoverPick?.backdrop_path
               {episodeLabel && (
                 <span class="inline-block text-xs font-bold uppercase tracking-widest text-blue-400 bg-blue-500/10 border border-blue-500/20 px-3 py-1 rounded-full mb-3">
                   {episodeLabel}
+                </span>
+              )}
+              {heroStatus && (
+                <span class={`inline-block text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border whitespace-nowrap mb-3 ml-2 text-xs backdrop-blur-sm ${heroStatus.classes}`}>
+                  {heroStatus.text}
                 </span>
               )}
               <h3 class="text-2xl sm:text-4xl font-black text-zinc-100 leading-tight mb-1 drop-shadow-lg group-hover:text-blue-200 transition-colors">
