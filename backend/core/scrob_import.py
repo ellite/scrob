@@ -75,6 +75,8 @@ class ScrobImportData:
     watchlist: list[dict] = field(default_factory=list)
     # Shows the source marked Dropped, shaped {"show": {"ids": {"tmdb": ...}, "title": ...}}.
     dropped_shows: list[dict] = field(default_factory=list)
+    # Same idea for movies: {"movie": {"ids": {"tmdb": ...}, "title": ...}}.
+    dropped_movies: list[dict] = field(default_factory=list)
     lists: list[dict] = field(default_factory=list)
     list_items: dict[str, list[dict]] = field(default_factory=dict)
     comments: dict[str, list[dict]] = field(default_factory=dict)
@@ -183,6 +185,8 @@ def parse_scrob_export(content: bytes) -> ScrobImportData:
     return ScrobImportData(
         history_movies=history_movies,
         history_episodes=history_episodes,
+        dropped_shows=_load_list("scrob-dropped-shows.json"),
+        dropped_movies=_load_list("scrob-dropped-movies.json"),
         ratings=ratings,
         collection_movies=_load_chunked(_COLLECTION_MOVIES_RE),
         collection_episodes=_load_chunked(_COLLECTION_EPISODES_RE),
@@ -272,7 +276,7 @@ async def apply_scrob_import(
 
     total = 0
     if include_watched:
-        total += len(data.history_movies) + len(data.history_episodes) + len(data.dropped_shows)
+        total += len(data.history_movies) + len(data.history_episodes) + len(data.dropped_shows) + len(data.dropped_movies)
     if include_ratings:
         total += sum(len(v) for v in data.ratings.values())
     if include_collection:
@@ -499,23 +503,53 @@ async def apply_scrob_import(
             await db.execute(select(UserSettings).where(UserSettings.user_id == user_id))
         ).scalar_one_or_none()
         if settings:
-            dropped_ids = set(settings.dropped_shows or [])
+            # Appended in file order, like POST /drop/show: the Dropped page
+            # lists newest-drop-first from the list position.
+            dropped_ids = list(settings.dropped_shows or [])
             for entry in data.dropped_shows:
                 try:
                     show_ref = entry.get("show") or {}
                     tmdb_id = (show_ref.get("ids") or {}).get("tmdb")
-                    if tmdb_id:
-                        show = await _get_or_create_show(db, int(tmdb_id), show_ref.get("title") or "", api_key)
-                        if show:
-                            dropped_ids.add(show.id)
+                    show = await _get_or_create_show(db, int(tmdb_id), show_ref.get("title") or "", api_key) if tmdb_id else None
+                    if show and show.id not in dropped_ids:
+                        dropped_ids.append(show.id)
+                    elif not show:
+                        stats["skipped"] += 1
                 except Exception:
                     logger.exception("Error importing dropped show")
                     stats["errors"] += 1
                 finally:
                     await _tick()
-            if dropped_ids != set(settings.dropped_shows or []):
-                settings.dropped_shows = sorted(dropped_ids)
+            if dropped_ids != list(settings.dropped_shows or []):
+                settings.dropped_shows = dropped_ids
                 flag_modified(settings, "dropped_shows")
+        await db.commit()
+
+    # ── Dropped movies ────────────────────────────────────────────────
+    # Same as above, but UserSettings.dropped_movies holds local Media ids.
+    if include_watched and data.dropped_movies:
+        settings = (
+            await db.execute(select(UserSettings).where(UserSettings.user_id == user_id))
+        ).scalar_one_or_none()
+        if settings:
+            dropped_ids = list(settings.dropped_movies or [])
+            for entry in data.dropped_movies:
+                try:
+                    movie_ref = entry.get("movie") or {}
+                    tmdb_id = (movie_ref.get("ids") or {}).get("tmdb")
+                    media = await _get_or_create_movie_media(db, int(tmdb_id), movie_ref.get("title") or "", api_key) if tmdb_id else None
+                    if media and media.id not in dropped_ids:
+                        dropped_ids.append(media.id)
+                    elif not media:
+                        stats["skipped"] += 1
+                except Exception:
+                    logger.exception("Error importing dropped movie")
+                    stats["errors"] += 1
+                finally:
+                    await _tick()
+            if dropped_ids != list(settings.dropped_movies or []):
+                settings.dropped_movies = dropped_ids
+                flag_modified(settings, "dropped_movies")
         await db.commit()
 
     # ── Lists (watchlist + custom, matched by name) ───────────────────
