@@ -7,7 +7,7 @@ os.environ.setdefault("SECRET_KEY", "test-secret")
 os.environ.setdefault("DATABASE_URL", "postgresql+asyncpg://test:test@localhost/test")
 
 import httpx
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI, Request
 import jwt
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
@@ -20,13 +20,17 @@ import dependencies
 from core.limiter import limiter
 from core.security import ALGORITHM, create_access_token, hash_opaque_token
 from db import get_db
-from dependencies import DEVICE_TOKEN_TYPE, get_current_user
+from dependencies import DEVICE_TOKEN_TYPE, get_current_user, get_current_user_or_api_key
 from models.oauth_device import OAuthDeviceGrant
 from models.users import User
 from routers import auth
 from core.timeutil import utcnow
 
 DEVICE_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:device_code"
+
+
+def _request(method: str = "GET") -> Request:
+    return Request({"type": "http", "method": method, "path": "/", "headers": []})
 
 
 def _make_engine():
@@ -60,6 +64,11 @@ class _DeviceFlowAppMixin(unittest.IsolatedAsyncioTestCase):
         app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
         app.add_middleware(SlowAPIMiddleware)
         app.include_router(auth.router, prefix="/auth")
+
+        # Stand-in data endpoint behind the same dependency real data routers use.
+        @app.api_route("/data", methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"])
+        async def data(user=Depends(get_current_user_or_api_key)):
+            return {"user_id": user.id}
 
         async def _override_get_db():
             async with self.Session() as session:
@@ -113,6 +122,14 @@ class DeviceCodeIssuanceTests(_DeviceFlowAppMixin):
     async def test_rejects_unknown_scope(self):
         r = await self.client.post("/auth/device/code", json={"scope": "admin"})
         self.assertEqual(r.status_code, 400)
+
+    async def test_accepts_read_scope(self):
+        r = await self.client.post("/auth/device/code", json={"scope": "read"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual((await self._grant()).scope, "read")
+
+        pend = await self.client.get("/auth/device/pending", params={"user_code": r.json()["user_code"]})
+        self.assertEqual(pend.json()["scope"], "read")
 
 
 class DevicePollingStateTests(_DeviceFlowAppMixin):
@@ -304,7 +321,7 @@ class DeviceGrantManagementTests(_DeviceFlowAppMixin):
         )
         async with self.Session() as s:
             user = await dependencies.get_optional_user(
-                db=s, token=token,
+                request=_request(), db=s, token=token,
             )
         self.assertIsNone(user)
 
@@ -328,7 +345,7 @@ class DeviceTokenScopeEnforcementTests(_DeviceFlowAppMixin):
             extra_claims={"type": DEVICE_TOKEN_TYPE, "scope": "write", "jti": str(grant.id)},
         )
         async with self.Session() as s:
-            user = await dependencies.get_optional_user(db=s, token=token)
+            user = await dependencies.get_optional_user(request=_request(), db=s, token=token)
         self.assertIsNotNone(user)
         self.assertEqual(user.id, 1)
 
@@ -348,7 +365,7 @@ class DeviceTokenScopeEnforcementTests(_DeviceFlowAppMixin):
             extra_claims={"type": DEVICE_TOKEN_TYPE, "scope": "write", "jti": "123456"},
         )
         async with self.Session() as s:
-            self.assertIsNone(await dependencies.get_optional_user(db=s, token=token))
+            self.assertIsNone(await dependencies.get_optional_user(request=_request(), db=s, token=token))
 
     async def test_device_token_whose_sub_mismatches_the_grant_owner_is_rejected(self):
         body = await self._start()
@@ -360,7 +377,66 @@ class DeviceTokenScopeEnforcementTests(_DeviceFlowAppMixin):
             extra_claims={"type": DEVICE_TOKEN_TYPE, "scope": "write", "jti": str(grant.id)},
         )
         async with self.Session() as s:
-            self.assertIsNone(await dependencies.get_optional_user(db=s, token=token))
+            self.assertIsNone(await dependencies.get_optional_user(request=_request(), db=s, token=token))
+
+    async def _issued_token(self, scope):
+        r = await self.client.post("/auth/device/code", json={"client_name": "Viewer", "scope": scope})
+        body = r.json()
+        await self.client.post("/auth/device/approve", json={"user_code": body["user_code"], "action": "approve"})
+        tok = await self.client.post(
+            "/auth/device/token",
+            data={"grant_type": DEVICE_GRANT_TYPE, "device_code": body["device_code"]},
+        )
+        self.assertEqual(tok.status_code, 200, tok.text)
+        self.assertEqual(tok.json()["scope"], scope)
+        return {"Authorization": f"Bearer {tok.json()['access_token']}"}
+
+    async def test_read_token_can_read_data(self):
+        headers = await self._issued_token("read")
+        for method in ("GET", "HEAD"):
+            with self.subTest(method=method):
+                r = await self.client.request(method, "/data", headers=headers)
+                self.assertEqual(r.status_code, 200, r.text)
+
+    async def test_read_token_cannot_change_data(self):
+        headers = await self._issued_token("read")
+        for method in ("POST", "PUT", "PATCH", "DELETE"):
+            with self.subTest(method=method):
+                r = await self.client.request(method, "/data", headers=headers)
+                self.assertEqual(r.status_code, 403, r.text)
+                self.assertEqual(r.json()["detail"], "This access token is read-only")
+
+    async def test_read_token_allows_options(self):
+        r = await self.client.post("/auth/device/code", json={"scope": "read"})
+        await self.client.post("/auth/device/approve", json={"user_code": r.json()["user_code"], "action": "approve"})
+        grant = await self._grant()
+        token = create_access_token(
+            subject=1, expires_delta=timedelta(hours=1),
+            extra_claims={"type": DEVICE_TOKEN_TYPE, "scope": "read", "jti": str(grant.id)},
+        )
+        async with self.Session() as s:
+            user = await dependencies.get_optional_user(request=_request("OPTIONS"), db=s, token=token)
+        self.assertEqual(user.id, 1)
+
+    async def test_write_token_can_still_change_data(self):
+        headers = await self._issued_token("write")
+        r = await self.client.post("/data", headers=headers)
+        self.assertEqual(r.status_code, 200, r.text)
+
+    async def test_device_token_with_unknown_or_missing_scope_is_rejected(self):
+        body = await self._start()
+        await self.client.post("/auth/device/approve", json={"user_code": body["user_code"], "action": "approve"})
+        grant = await self._grant()
+        for claims in ({"scope": "admin"}, {}):
+            with self.subTest(claims=claims):
+                token = create_access_token(
+                    subject=1, expires_delta=timedelta(hours=1),
+                    extra_claims={"type": DEVICE_TOKEN_TYPE, "jti": str(grant.id), **claims},
+                )
+                async with self.Session() as s:
+                    with self.assertRaises(Exception) as ctx:
+                        await dependencies.get_optional_user(request=_request(), db=s, token=token)
+                self.assertEqual(getattr(ctx.exception, "status_code", None), 403)
 
     async def test_grant_listing_never_serializes_secret_hashes(self):
         await self._start()

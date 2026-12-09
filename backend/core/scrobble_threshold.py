@@ -1,4 +1,5 @@
 DEFAULT_SCROBBLE_PERCENT = 90
+TAIL_PROGRESS_THRESHOLD = 0.85
 
 
 def scrobble_threshold_for(connection) -> float:
