@@ -37,6 +37,13 @@ for (const page of ["pages/movies.astro", "pages/shows.astro", "pages/collection
   });
 }
 
+// HistoryView sets the size on its own line, apart from other optional filters (#316).
+test("HistoryView sends the selected page size with the list request", async () => {
+  const source = await readFile(new URL("../src/components/HistoryView.astro", import.meta.url), "utf8");
+  assert.match(source, /historyQuery\.page_size = pageSize;/);
+  assert.match(source, /api\.history\.list\(historyQuery, token\)/);
+});
+
 for (const page of ["movies.astro", "shows.astro"]) {
   test(`${page} limits the selector and preserves size with filter parameters`, async () => {
     const source = await readFile(new URL(`../src/pages/${page}`, import.meta.url), "utf8");

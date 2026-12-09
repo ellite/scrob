@@ -31,15 +31,18 @@ const season = isShowScope && seasonParam !== null && /^\d+$/.test(seasonParam) 
 const use24h = Astro.cookies.get("time_format_24h")?.value === "true";
 const timeZone = getViewerTimeZone(Astro.cookies);
 const condenseByShow = Astro.locals.settings?.condense_history_by_show === true;
+// The list request. Optional filters set their own key on their own line below,
+// so independent filters never edit the same line.
+const historyQuery: Parameters<typeof api.history.list>[0] = {
+  page, page_size: 40, type, q: q || undefined, ...fixedScope, ...(season !== undefined ? { season } : {}),
+};
 
 const isScoped = Object.values(fixedScope).some((v) => v != null);
+historyQuery.page_size = pageSize;
 let unavailable = false;
 let history: Awaited<ReturnType<typeof api.history.list>>;
 try {
-  history = await api.history.list(
-    { page, page_size: pageSize, type, q: q || undefined, ...fixedScope, ...(season !== undefined ? { season } : {}) },
-    token,
-  );
+  history = await api.history.list(historyQuery, token);
 } catch (e) {
   // A missing or private list (404/403) on a scoped page: say so instead of
   // a blank page. The plain /history page keeps failing loudly as before.
