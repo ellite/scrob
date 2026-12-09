@@ -180,6 +180,7 @@ class ComputeCalendarRadarrTests(unittest.IsolatedAsyncioTestCase):
         ]}
         with patch.object(calendar, "_candidate_shows", new=AsyncMock(return_value=list(shows))), \
              patch.object(calendar, "_arr_configs", new=AsyncMock(return_value=(radarr_cfg, None))), \
+             patch.object(calendar, "_watchlist_key", new=AsyncMock(return_value=[])), \
              patch.object(calendar, "_server_today", return_value=date(2026, 10, 19)), \
              patch.object(calendar, "get_order_keys_for_series", new=AsyncMock(return_value=order_keys or {})), \
              patch.object(calendar, "get_positions_for_series", new=AsyncMock(return_value=positions or {})), \
@@ -268,6 +269,7 @@ class AiringTodayTests(unittest.IsolatedAsyncioTestCase):
             scalars=lambda: SimpleNamespace(first=lambda: row)
         )))
         with patch("routers.calendar._is_cache_fresh", return_value=True), \
+             patch("routers.calendar._watchlist_key", new=AsyncMock(return_value=[])), \
              patch("routers.calendar._server_today", return_value=date(2026, 10, 19)), \
              patch.object(media, "enrich_with_state", new=AsyncMock()):
             got = await media.airing_today_collected(db=db, current_user=SimpleNamespace(id=1))
@@ -288,7 +290,7 @@ class RadarrClientTests(unittest.IsolatedAsyncioTestCase):
         client = self._client([
             {"tmdbId": 1, "monitored": True}, {"tmdbId": 2, "monitored": False}, {"tmdbId": None, "monitored": True},
         ])
-        radarr._LIBRARY_CACHE.clear()
+        radarr._library.clear()
         try:
             with patch.object(radarr.httpx, "AsyncClient") as factory:
                 factory.return_value.__aenter__.return_value = client
@@ -296,7 +298,7 @@ class RadarrClientTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(await radarr.get_monitored_movie_tmdb_ids("http://radarr.invalid", "synthetic"), {1})
             self.assertEqual(client.get.await_count, 1)
         finally:
-            radarr._LIBRARY_CACHE.clear()
+            radarr._library.clear()
 
     async def test_calendar_requests_the_window_including_unmonitored(self) -> None:
         from core import radarr

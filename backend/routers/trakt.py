@@ -93,7 +93,7 @@ async def ensure_valid_trakt_token(
     if await trakt_client.validate_token(settings.trakt_client_id, settings.trakt_access_token):
         return settings.trakt_access_token
 
-    if not (settings.trakt_refresh_token and settings.trakt_client_secret):
+    if not settings.trakt_refresh_token:
         raise TraktTokenError("Trakt token expired. Please reconnect Trakt in Settings.")
 
     try:
@@ -241,10 +241,11 @@ def _parse_trakt_datetime(value: str | None) -> datetime | None:
 
 
 def _require_trakt_config(settings: UserSettings):
-    if not settings.trakt_client_id or not settings.trakt_client_secret:
+    # The Client Secret is optional: new Trakt apps don't get one (#457).
+    if not settings.trakt_client_id:
         raise HTTPException(
             status_code=503,
-            detail="Trakt Client ID and Client Secret are not configured. Add them in Settings → Sync → Trakt.",
+            detail="Trakt Client ID is not configured. Add it in Settings → Sync → Trakt.",
         )
 
 
@@ -264,9 +265,12 @@ async def trakt_device_start(
 
     _require_trakt_config(settings)
 
-    data = await trakt_client.start_device_auth(settings.trakt_client_id)
+    # No secret: authenticate the device flow with PKCE instead (#457).
+    verifier = None if settings.trakt_client_secret else trakt_client.new_pkce_verifier()
+    data = await trakt_client.start_device_auth(settings.trakt_client_id, code_verifier=verifier)
 
     settings.trakt_device_code = data["device_code"]
+    settings.trakt_code_verifier = verifier
     await db.commit()
 
     return {
@@ -296,10 +300,12 @@ async def trakt_device_poll(
             settings.trakt_client_id,
             settings.trakt_client_secret,
             settings.trakt_device_code,
+            code_verifier=settings.trakt_code_verifier,
         )
     except Exception as exc:
         # Permanent failure (expired / denied)
         settings.trakt_device_code = None
+        settings.trakt_code_verifier = None
         await db.commit()
         raise HTTPException(status_code=400, detail=f"Authorization failed: {exc}")
 
@@ -312,6 +318,7 @@ async def trakt_device_poll(
     settings.trakt_refresh_token = token_data["refresh_token"]
     settings.trakt_token_expires_at = token_data.get("expires_in", 0) + int(datetime.now(timezone.utc).timestamp())
     settings.trakt_device_code = None
+    settings.trakt_code_verifier = None
     settings.trakt_history_cursor_at = None
     await db.commit()
 
@@ -328,7 +335,7 @@ async def trakt_disconnect(
     settings = result.scalar_one_or_none()
 
     if settings and settings.trakt_access_token:
-        if settings.trakt_client_id and settings.trakt_client_secret:
+        if settings.trakt_client_id:
             await trakt_client.revoke_token(
                 settings.trakt_client_id,
                 settings.trakt_client_secret,
