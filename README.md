@@ -410,6 +410,8 @@ Scrob supports pull synchronization from **ARVIO Cloud** (`https://auth.arvio.tv
 |---|---|---|
 | `ARVIO_APP_ANON_KEY` | *(Official embedded key)* | Public anon API key for `auth.arvio.tv`. The official key is embedded by default. |
 
+A connection can also store its own key in the optional **App key** field of the connection dialog. It takes precedence over `ARVIO_APP_ANON_KEY` and is used for every sign-in, token refresh, and sync of that connection.
+
 ### CI Key Verification Guardrail
 
 The GitHub Actions workflow (`.github/workflows/docker-x64.yml`) automatically validates the embedded `ARVIO_APP_ANON_KEY` against `auth.arvio.tv` during every container build, ensuring builds fail immediately with a GitHub workflow error if the public key is ever rotated.
@@ -431,7 +433,9 @@ Each connection targets one Nuvio profile. Add another connection if you need to
 
 ### Self-hosted Backends
 
-Set `NUVIO_APP_ANON_KEY` to the anon/public key for your self-hosted Nuvio Supabase project, then enter that project's URL in the editable **Cloud API URL** field when adding the connection. If the variable is unset, Scrob continues to use the official Nuvio publishable key.
+Enter the project's URL in the editable **Cloud API URL** field and its anon/public key in the optional **App key** field below it. The key is stored with that connection and used for every sign-in, token refresh, sync, and push; it is never shown again (leave the field empty to keep it, or tick **Remove saved key** to clear it).
+
+Alternatively, set `NUVIO_APP_ANON_KEY` to apply one key to every Nuvio connection without its own key. Order of precedence: the connection's App key, then `NUVIO_APP_ANON_KEY`, then the official Nuvio publishable key.
 
 ### Synchronization Directions
 

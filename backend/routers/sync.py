@@ -899,6 +899,7 @@ async def _push_nuvio_library_delta(
             additions=additions,
             removed_content_ids=set(removals),
             on_refresh=_persist_refresh,
+            api_key=conn.app_key,
         )
     return True
 
@@ -1295,6 +1296,7 @@ async def _fan_out_changes_to_other_connections(
                     _nuvio_profile_id(conn),
                     items,
                     on_refresh=_persist_refresh,
+                    api_key=conn.app_key,
                 )
             return True
 
@@ -5025,7 +5027,7 @@ async def _run_nuvio_sync(
                 # this single-use refresh token while this one waited.
                 await db.refresh(conn)
                 _, data = await nuvio.pull_sync_data(
-                    conn.url, conn.token, profile_id, on_refresh=_persist_refresh
+                    conn.url, conn.token, profile_id, on_refresh=_persist_refresh, api_key=conn.app_key
                 )
 
             library_records = data["library"] if conn.sync_collection else []
@@ -6487,7 +6489,9 @@ async def _run_arvio_sync(
                     # token, breaking the pull_sync_data call below.
                     async with arvio.connection_lock(conn.id):
                         await db.refresh(conn)
-                        session, profiles = await arvio.validate_connection(conn.url, conn.token)
+                        session, profiles = await arvio.validate_connection(
+                            conn.url, conn.token, api_key=conn.app_key
+                        )
                         conn.token = session.refresh_token
                         if profiles:
                             profile_id = profiles[0]["id"]
@@ -6512,6 +6516,7 @@ async def _run_arvio_sync(
                     conn.token,
                     profile_id,
                     on_refresh=_persist_refresh,
+                    api_key=conn.app_key,
                 )
                 conn.token = session.refresh_token
                 await db.commit()
@@ -7225,6 +7230,7 @@ async def _run_full_push(user_id: int, connection_id: int, job_id: int, incremen
                                 additions=library_items,
                                 removed_content_ids=set(),
                                 on_refresh=_persist_refresh,
+                                api_key=conn.app_key,
                             )
                         if watched_items or progress_items:
                             await nuvio.push_sync_items(
@@ -7235,6 +7241,7 @@ async def _run_full_push(user_id: int, connection_id: int, job_id: int, incremen
                                 progress_items,
                                 on_refresh=_persist_refresh,
                                 on_page=_record_nuvio_page,
+                                api_key=conn.app_key,
                             )
                 finally:
                     await _save_push_state(db, push_state, conn.id)

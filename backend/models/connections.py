@@ -28,6 +28,11 @@ class MediaServerConnection(Base):
     plex_account_id         : Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     plex_machine_identifier : Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
 
+    # Nuvio / ARVIO: Supabase anon ("app") key of a self-hosted backend. NULL
+    # falls back to the env var, then to the official cloud key (#414). Never
+    # echoed back in responses - only has_app_key is.
+    app_key                 : Mapped[Optional[str]] = mapped_column(String(1000), nullable=True)  # = schemas.APP_KEY_MAX_LENGTH
+
     # Inbound sync flags (source → Scrob)
     sync_collection  : Mapped[bool] = mapped_column(Boolean, nullable=False, default=True,  server_default="true")
     sync_watched     : Mapped[bool] = mapped_column(Boolean, nullable=False, default=True,  server_default="true")
@@ -81,6 +86,10 @@ class MediaServerConnection(Base):
         Uses the account-level token from "Login with Plex" when present, else
         falls back to the stored server token (correct for owner-token setups)."""
         return self.plex_auth_token or self.token
+
+    @property
+    def has_app_key(self) -> bool:
+        return bool(self.app_key)
 
     @property
     def push_enabled(self) -> bool:
