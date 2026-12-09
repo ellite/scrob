@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, patch
 os.environ.setdefault("SECRET_KEY", "test-secret")
 os.environ.setdefault("DATABASE_URL", "postgresql+asyncpg://test:test@localhost/test")
 
-from routers.history import _refresh_next_episode_air_dates, _attach_show_last_watched, _compute_next_episode, _filter_completed_next_up, _group_last_watched, _has_aired, _has_confirmed_air_date, _next_up_needs_live_fetch, _progress_percentages, _remaining_episode_stats, _stream_next_up_refresh, _next_episode_candidates_stmt, _last_watched_per_show_stmt, _next_up_gap_show_ids
+from routers.history import _refresh_next_episode_air_dates, _attach_show_last_watched, _compute_next_episode, _filter_completed_next_up, _group_last_watched, _has_aired, _has_confirmed_air_date, _next_up_needs_live_fetch, _progress_percentages, _remaining_episode_stats, _stream_next_up_refresh, _next_episode_candidates_stmt, _last_watched_per_show_stmt, _next_up_gap_show_ids, _snapshot_says_unaired
 from core.rewatch import capped_season_episode_counts
 
 
@@ -319,6 +319,49 @@ class HasConfirmedAirDateTests(unittest.TestCase):
         # date is missing rather than in the future.
         self.assertFalse(_has_confirmed_air_date(None, date(2026, 1, 1)))
         self.assertFalse(_has_confirmed_air_date("", date(2026, 1, 1)))
+
+
+class SnapshotSaysUnairedTests(unittest.TestCase):
+    """#599: a stored episode row can carry a stale placeholder date that has
+    already passed while TMDB has since moved the episode out (Ahsoka S02E01 now
+    20 Jan 2027). The show's next_episode_to_air snapshot is the free authority."""
+
+    TODAY = date(2026, 12, 9)
+
+    def _show(self, next_ep, source=None):
+        data = {"next_episode_to_air": next_ep}
+        if source:
+            data["source"] = source
+        return SimpleNamespace(tmdb_data=data)
+
+    def test_candidate_equal_to_future_next_episode_is_unaired(self):
+        show = self._show({"season_number": 2, "episode_number": 1, "air_date": "2027-01-20"})
+        self.assertTrue(_snapshot_says_unaired(show, 2, 1, self.TODAY))
+
+    def test_candidate_after_future_next_episode_is_unaired(self):
+        show = self._show({"season_number": 2, "episode_number": 1, "air_date": "2027-01-20"})
+        self.assertTrue(_snapshot_says_unaired(show, 2, 3, self.TODAY))
+        self.assertTrue(_snapshot_says_unaired(show, 3, 1, self.TODAY))
+
+    def test_candidate_before_next_episode_is_not_unaired(self):
+        show = self._show({"season_number": 2, "episode_number": 5, "air_date": "2027-01-20"})
+        self.assertFalse(_snapshot_says_unaired(show, 2, 4, self.TODAY))
+        self.assertFalse(_snapshot_says_unaired(show, 1, 10, self.TODAY))
+
+    def test_next_episode_already_aired_does_not_hide_anything(self):
+        show = self._show({"season_number": 2, "episode_number": 1, "air_date": "2026-12-09"})
+        self.assertFalse(_snapshot_says_unaired(show, 2, 1, self.TODAY))
+
+    def test_no_snapshot_or_no_next_episode_is_not_unaired(self):
+        self.assertFalse(_snapshot_says_unaired(None, 2, 1, self.TODAY))
+        self.assertFalse(_snapshot_says_unaired(SimpleNamespace(tmdb_data=None), 2, 1, self.TODAY))
+        self.assertFalse(_snapshot_says_unaired(self._show(None), 2, 1, self.TODAY))
+        self.assertFalse(_snapshot_says_unaired(self._show({"air_date": "2027-01-20"}), 2, 1, self.TODAY))
+
+    def test_tvdb_sourced_snapshot_is_ignored(self):
+        # TVDB-shaped numbering must not be compared against TMDB positions.
+        show = self._show({"season_number": 1, "episode_number": 1, "air_date": "2027-01-20"}, source="tvdb")
+        self.assertFalse(_snapshot_says_unaired(show, 2, 1, self.TODAY))
 
 
 if __name__ == "__main__":
