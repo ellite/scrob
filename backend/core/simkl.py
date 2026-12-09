@@ -46,6 +46,13 @@ def _scrobble_params(client_id: str) -> dict:
     }
 
 
+# Sent on every show in a /sync/history write. It tells Simkl to route the
+# season/episode coordinates through TVDB's season layout, which is how its
+# anime catalogue (split per cour, or numbered absolutely) is indexed; for
+# non-anime shows it does nothing (#453).
+_TVDB_ANIME_SEASONS = {"use_tvdb_anime_seasons": True}
+
+
 def _iso_utc(value: datetime) -> str:
     """Format a datetime as an ISO-8601 UTC string with a Z suffix.
 
@@ -305,12 +312,16 @@ async def get_all_items(client_id: str, access_token: str) -> dict:
 
     Movie entries include: status, last_watched_at, user_rating, movie.ids.tmdb
     Show entries include: status, last_watched_at, user_rating, show.ids.tmdb,
-    and optionally seasons[].episodes[] with watched_at per episode.
+    and seasons[].episodes[] with watched_at per episode, including virtual
+    rows for bulk-completed titles (include_all_episodes=yes).
     """
     async with httpx.AsyncClient(timeout=120.0) as client:
         resp = await client.get(
             f"{SIMKL_BASE}/sync/all-items/",
-            params={"extended": "full", "episode_watched_at": "yes"},
+            params={
+                "extended": "full", "episode_watched_at": "yes",
+                "allow_rewatch": "yes", "include_all_episodes": "yes",
+            },
             headers=_headers(client_id, access_token),
         )
         resp.raise_for_status()
@@ -396,6 +407,7 @@ async def add_history_batch(
         body["shows"] = [
             {
                 "ids": {"tmdb": show_tmdb_id},
+                **_TVDB_ANIME_SEASONS,
                 "seasons": [
                     {
                         "number": season,
@@ -510,6 +522,7 @@ async def add_episode_to_history(
             json={
                 "shows": [{
                     "ids": {"tmdb": show_tmdb_id},
+                    **_TVDB_ANIME_SEASONS,
                     "seasons": [{
                         "number": season_number,
                         "episodes": [episode],
@@ -538,6 +551,7 @@ async def remove_episode_from_history(
             json={
                 "shows": [{
                     "ids": {"tmdb": show_tmdb_id},
+                    **_TVDB_ANIME_SEASONS,
                     "seasons": [{
                         "number": season_number,
                         "episodes": [{"number": episode_number}],

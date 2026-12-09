@@ -33,6 +33,9 @@ class MediaServerConnection(Base):
     sync_watched     : Mapped[bool] = mapped_column(Boolean, nullable=False, default=True,  server_default="true")
     sync_ratings     : Mapped[bool] = mapped_column(Boolean, nullable=False, default=True,  server_default="true")
     sync_playback    : Mapped[bool] = mapped_column(Boolean, nullable=False, default=True,  server_default="true")
+    # Drop items with no TMDB/TVDB match (home videos, custom content) instead
+    # of storing them as unmatched stubs and warning about them (#551, #252).
+    ignore_unmatched : Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
 
     # Outbound push flags (Scrob → source)
     push_watched     : Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
