@@ -12,7 +12,7 @@ import CastCrewSection from "../../../components/CastCrewSection.astro";
 import EpisodeOrderSelector from "../../../components/EpisodeOrderSelector.astro";
 import TvdbAttribution from "../../../components/TvdbAttribution.astro";
 import ExternalRating from "../../../components/ExternalRating.astro";
-import { api, type TvdbShow } from "../../../lib/api";
+import { api, tmdbImageUrl, type TvdbShow } from "../../../lib/api";
 import { formatSeasonTitle } from "../../../lib/media-format";
 import { countAiredRegularSeasons } from "../../../lib/seasonCount";
 import { ratingPosterUrl } from "../../../lib/posters";
@@ -55,7 +55,7 @@ const originalLanguage = show?.original_language
   ? languageName(show.original_language)
   : null;
 const posterPath = show
-  ? ratingPosterUrl(show.poster_path, { type: "series", tmdb_id: show.tmdb_id_cross, tvdb_id: show.tvdb_id, imdb_id: show.imdb_id }, Astro.locals.hasRpdbKey)
+  ? ratingPosterUrl(tmdbImageUrl(show.poster_path, "w500"), { type: "series", tmdb_id: show.tmdb_id_cross, tvdb_id: show.tvdb_id, imdb_id: show.imdb_id }, Astro.locals.hasRpdbKey)
   : null;
 ---
 
