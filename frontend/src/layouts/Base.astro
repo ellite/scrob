@@ -13,6 +13,11 @@ interface Props { title: string; hideNav?: boolean }
 const { title, hideNav } = Astro.props;
 const { user, token } = Astro.locals;
 const defaultCollectionTab = !!user && Astro.locals.settings?.default_collection_tab === true;
+// Settings -> Display -> Rating source: anything but TMDB needs the client script.
+const ratingSource = (Astro.locals.settings as any)?.rating_source;
+const externalRatings = !!token && !!ratingSource && ratingSource !== "tmdb";
+// Settings -> Display -> One-click watched (#568).
+const oneClickWatched = (Astro.locals.settings as any)?.one_click_watched === true;
 // Brand marks for the per-play "watched via" indicator in the watch history modal (#477).
 const watchSourceMarks = Object.fromEntries(
   WATCH_SOURCES.map((k) => [k, { label: watchSourceLabel(k), icon: watchSourceIconHtml(k) }]),
@@ -63,9 +68,11 @@ const navLink = (active: boolean) =>
 
 const bottomNavItem = (active: boolean) =>
   `flex flex-col items-center justify-center gap-1 flex-1 py-2 text-[10px] font-bold uppercase tracking-wider transition-colors active:bg-zinc-800/70 active:scale-95 ${active ? 'text-blue-400' : 'text-zinc-500'}`;
+// #150: one spoil-<kind> class per enabled spoiler setting.
+import { spoilerClasses } from "../lib/spoilers";
 ---
 <!doctype html>
-<html lang={getLocale()} class={blurExplicit ? "blur-explicit" : ""}>
+<html lang={getLocale()} class={[blurExplicit ? "blur-explicit" : "", spoilerClasses((Astro.locals.settings as any)?.spoiler_protection)].filter(Boolean).join(" ")}>
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
@@ -180,6 +187,12 @@ const bottomNavItem = (active: boolean) =>
   </script>
 </head>
 <body class="bg-zinc-950 text-zinc-100 min-h-screen overflow-x-hidden">
+  {externalRatings && (
+    <Fragment>
+      <script is:inline src="/external-ratings.js"></script>
+      <script is:inline src="/external-ratings-client.js"></script>
+    </Fragment>
+  )}
   {!hideNav && (
     <nav class="px-4 md:px-6 py-3 md:py-4 text-sm sticky top-0 z-30 bg-zinc-950">
       <!-- Default bar -->
@@ -542,7 +555,7 @@ const bottomNavItem = (active: boolean) =>
   </div>
 
   <!-- Watch history modal -->
-  <div id="watch-history-modal" data-source-marks={JSON.stringify(watchSourceMarks)} class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
+  <div id="watch-history-modal" data-source-marks={JSON.stringify(watchSourceMarks)} data-one-click-watched={oneClickWatched ? "true" : "false"} class="hidden fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
     <div class="bg-zinc-900 border border-zinc-700 rounded-2xl shadow-2xl w-full max-w-sm mx-4 overflow-hidden">
       <div class="px-5 pt-5 pb-4 border-b border-zinc-800 flex items-center justify-between gap-3">
         <h3 id="watch-history-modal-title" class="text-base font-bold text-zinc-100">{m.watch_history_title()}</h3>
@@ -1437,7 +1450,12 @@ const bottomNavItem = (active: boolean) =>
             } else {
               // Find the list_item id — need to fetch list detail
               const detail = await apiFetch(`/lists/${listId}`);
-              const item = detail.items?.find((i: { media: { id?: number; tmdb_id: number | null; tvdb_id?: number | null; season_number: number | null } }) => {
+              const wantType = _listMediaType === 'show' ? 'series' : _listMediaType;
+              const item = detail.items?.find((i: { media: { id?: number; type?: string; tmdb_id: number | null; tvdb_id?: number | null; season_number: number | null } }) => {
+                // TMDB numbers movies and shows separately, so a movie and a
+                // show on the same list can share a tmdb_id (#586). Never
+                // match across media types.
+                if (wantType && i.media?.type && i.media.type !== wantType) return false;
                 const sameItem = _listTmdbId
                   ? (_listTvdbOnly
                       ? !i.media?.tmdb_id && i.media?.tvdb_id === Number(_listTmdbId)
@@ -1940,7 +1958,7 @@ const bottomNavItem = (active: boolean) =>
     let _watchHistoryAirDate = '';
     // Set when the modal is being used to mark a whole season/show watched
     // (no single item's history applies) rather than logging one item's play.
-    let _watchHistoryBulkMode: { kind: 'season' | 'show'; seriesId: string; season: string; episodeOrder: string; btn: HTMLElement; tvdbId: string } | null = null;
+    let _watchHistoryBulkMode: { kind: 'season' | 'show' | 'previous'; seriesId: string; season: string; episodeOrder: string; btn: HTMLElement; tvdbId: string; throughEpisode: string } | null = null;
 
     const toLocal = (d: Date) => {
       const p = (n: number) => String(n).padStart(2, '0');
@@ -1975,6 +1993,55 @@ const bottomNavItem = (active: boolean) =>
       dateInput.classList.add('hidden');
       dateInput.value = toLocal(new Date());
       dateInput.max = toLocal(new Date());
+    }
+
+    // The POST /history body for the item the watch history state points at.
+    function buildWatchBody(watchedAt: string | null): Record<string, unknown> {
+      const body: Record<string, unknown> = {
+        media_type: _watchHistoryMediaType,
+        completed: true,
+        watched_at: watchedAt,
+      };
+      if (_watchHistoryTmdbId) body.tmdb_id = Number(_watchHistoryTmdbId);
+      if (_watchHistoryMediaId) body.media_id = Number(_watchHistoryMediaId);
+      if (_watchHistoryMediaType === 'episode' && (_watchHistoryShowTmdbId || _watchHistoryShowTvdbId)) {
+        if (_watchHistoryShowTmdbId) body.series_tmdb_id = Number(_watchHistoryShowTmdbId);
+        if (_watchHistoryShowTvdbId) body.series_tvdb_id = Number(_watchHistoryShowTvdbId);
+        if (_watchHistorySeasonNumber) body.season_number = Number(_watchHistorySeasonNumber);
+        if (_watchHistoryEpisodeNumber) body.episode_number = Number(_watchHistoryEpisodeNumber);
+      }
+      return body;
+    }
+
+    function setWatchHistoryTarget(tmdbId: string, mediaType: string, showTmdbId: string, seasonNumber: string, episodeNumber: string, showTvdbId: string, mediaId: string, airDate: string) {
+      _watchHistoryBulkMode = null;
+      _watchHistoryTmdbId = tmdbId;
+      _watchHistoryMediaId = mediaId;
+      _watchHistoryMediaType = mediaType;
+      _watchHistoryShowTmdbId = showTmdbId;
+      _watchHistoryShowTvdbId = showTvdbId;
+      _watchHistorySeasonNumber = seasonNumber;
+      _watchHistoryEpisodeNumber = episodeNumber;
+      _watchHistoryAirDate = airDate;
+    }
+
+    // #568: with One-click watched on, an unwatched movie/episode is logged
+    // "just now" without the popup. Anything that needs a choice (a likely
+    // duplicate, an error) falls back to the popup so nothing is lost.
+    async function quickMarkWatched(btn: HTMLElement, tmdbId: string, mediaType: string, showTmdbId = '', seasonNumber = '', episodeNumber = '', showTvdbId = '', mediaId = '', airDate = '') {
+      setWatchHistoryTarget(tmdbId, mediaType, showTmdbId, seasonNumber, episodeNumber, showTvdbId, mediaId, airDate);
+      btn.setAttribute('aria-busy', 'true');
+      btn.classList.add('opacity-60', 'pointer-events-none');
+      try {
+        await apiFetch('/history', 'POST', buildWatchBody(toUTC(new Date())));
+        await loadWatchHistoryEvents();
+        syncSeasonWatchPctFromDOM(showTmdbId, seasonNumber);
+      } catch {
+        await openWatchHistoryModal(btn, tmdbId, mediaType, showTmdbId, seasonNumber, episodeNumber, showTvdbId, mediaId, airDate);
+      } finally {
+        btn.removeAttribute('aria-busy');
+        btn.classList.remove('opacity-60', 'pointer-events-none');
+      }
     }
 
     async function openWatchHistoryModal(_btn: HTMLElement, tmdbId: string, mediaType: string, showTmdbId = '', seasonNumber = '', episodeNumber = '', showTvdbId = '', mediaId = '', airDate = '') {
@@ -2012,19 +2079,19 @@ const bottomNavItem = (active: boolean) =>
       throw new Error(JSON.stringify({ detail: m.watch_show_job_timed_out() }));
     }
 
-    function openBulkWatchModal(btn: HTMLElement, kind: 'season' | 'show', seriesId: string, season = '', episodeOrder = '', tvdbId = '') {
-      _watchHistoryBulkMode = { kind, seriesId, season, episodeOrder, btn, tvdbId };
+    function openBulkWatchModal(btn: HTMLElement, kind: 'season' | 'show' | 'previous', seriesId: string, season = '', episodeOrder = '', tvdbId = '', throughEpisode = '') {
+      _watchHistoryBulkMode = { kind, seriesId, season, episodeOrder, btn, tvdbId, throughEpisode };
       // No single date applies across a whole season/show - never offer it here.
       _watchHistoryAirDate = '';
 
-      document.getElementById('watch-history-modal-title')!.textContent = kind === 'season' ? m.watch_mark_season_watched() : m.watch_mark_show_watched();
+      document.getElementById('watch-history-modal-title')!.textContent = kind === 'previous' ? m.watch_through_modal_title({ episode: throughEpisode }) : kind === 'season' ? m.watch_mark_season_watched() : m.watch_mark_show_watched();
       document.getElementById('watch-history-modal-events')!.classList.add('hidden');
       // Bulk mode has no per-item play list, so its own remove-everything
       // action lives on the same button.
       const bulkUnwatchBtn = document.getElementById('watch-history-unwatch-btn') as HTMLButtonElement;
       bulkUnwatchBtn.textContent = kind === 'season' ? m.watch_remove_all_season() : m.watch_remove_all();
       bulkUnwatchBtn.disabled = false;
-      bulkUnwatchBtn.classList.remove('hidden');
+      bulkUnwatchBtn.classList.toggle('hidden', kind === 'previous');
       // Below "Mark as watched" here; the single-item modal keeps it on top.
       document.getElementById('watch-history-log-btn')!.after(bulkUnwatchBtn);
       document.getElementById('watch-history-add-play-label')!.classList.add('hidden');
@@ -2153,6 +2220,7 @@ const bottomNavItem = (active: boolean) =>
     document.getElementById('watch-history-unwatch-btn')!.addEventListener('click', async () => {
       if (_watchHistoryBulkMode) {
         const { kind, seriesId, season, episodeOrder, btn: sourceBtn } = _watchHistoryBulkMode;
+        if (kind === 'previous') return;
         const ok = kind === 'season'
           ? await showConfirm(m.watch_remove_all_season_confirm_title(), m.watch_remove_all_season_confirm_body())
           : await showConfirm(m.watch_remove_all_show_confirm_title(), m.watch_remove_all_show_confirm_body());
@@ -2268,21 +2336,24 @@ const bottomNavItem = (active: boolean) =>
         logBtn.innerHTML = '<svg class="inline-block w-4 h-4 mr-2 -mt-0.5 animate-spin" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>' + esc(m.common_saving());
 
         if (_watchHistoryBulkMode) {
-          const { kind, seriesId, season, episodeOrder, btn: sourceBtn, tvdbId: bulkTvdbId } = _watchHistoryBulkMode;
+          const { kind, seriesId, season, episodeOrder, btn: sourceBtn, tvdbId: bulkTvdbId, throughEpisode } = _watchHistoryBulkMode;
           // A TheTVDB-only show's card carries its TVDB id as its id: send it
           // as series_tvdb_id and never as series_tmdb_id (a different show).
           const idBody: Record<string, unknown> = sourceBtn.closest<HTMLElement>('[data-card]')?.dataset.tvdbOnly === 'true'
             ? { series_tvdb_id: Number(seriesId) }
             : { series_tmdb_id: Number(seriesId), ...(bulkTvdbId ? { series_tvdb_id: Number(bulkTvdbId) } : {}) };
           try {
-            if (kind === 'season') {
+            if (kind === 'season' || kind === 'previous') {
               const body: Record<string, unknown> = {
                 ...idBody,
                 season_number: Number(season),
                 watched_at: watchedAt,
               };
+              if (kind === 'previous') body.through_episode = Number(throughEpisode);
               if (nonAiredOrder(episodeOrder)) body.episode_order = episodeOrder;
               await apiFetch('/history/season', 'POST', body);
+              // Several episodes changed at once: reload instead of patching the page.
+              if (kind === 'previous') { window.location.reload(); return; }
               cascadeWatchedUI(sourceBtn, 'series', seriesId, seriesId, season, episodeOrder, true);
               syncShowWatchPctFromDOM(seriesId);
             } else {
@@ -2299,19 +2370,7 @@ const bottomNavItem = (active: boolean) =>
           return;
         }
 
-        const watchBody: Record<string, unknown> = {
-          media_type: _watchHistoryMediaType,
-          completed: true,
-          watched_at: watchedAt,
-        };
-        if (_watchHistoryTmdbId) watchBody.tmdb_id = Number(_watchHistoryTmdbId);
-        if (_watchHistoryMediaId) watchBody.media_id = Number(_watchHistoryMediaId);
-        if (_watchHistoryMediaType === 'episode' && (_watchHistoryShowTmdbId || _watchHistoryShowTvdbId)) {
-          if (_watchHistoryShowTmdbId) watchBody.series_tmdb_id = Number(_watchHistoryShowTmdbId);
-          if (_watchHistoryShowTvdbId) watchBody.series_tvdb_id = Number(_watchHistoryShowTvdbId);
-          if (_watchHistorySeasonNumber) watchBody.season_number = Number(_watchHistorySeasonNumber);
-          if (_watchHistoryEpisodeNumber) watchBody.episode_number = Number(_watchHistoryEpisodeNumber);
-        }
+        const watchBody = buildWatchBody(watchedAt);
 
         const submitWatch = async () => {
           await apiFetch('/history', 'POST', watchBody);
@@ -2325,6 +2384,8 @@ const bottomNavItem = (active: boolean) =>
 
         try {
           await submitWatch();
+          // #248: the play is logged and the list refreshed - nothing left to do here.
+          closeWatchHistoryModal();
         } catch (err) {
           // A 409 {detail: {error: "duplicate_watch", message, ...}} means this
           // looks like a duplicate of an existing watch within the configured
@@ -2348,6 +2409,7 @@ const bottomNavItem = (active: boolean) =>
                 watchBody.force = true;
                 await submitWatch();
                 forcedSuccess = true;
+                closeWatchHistoryModal();
               } catch (err2) {
                 alertFromError(err2, m.watch_mark_watched_failed());
               }
@@ -2365,6 +2427,11 @@ const bottomNavItem = (active: boolean) =>
     document.addEventListener('click', async (e) => {
       const target = e.target as Element;
 
+      const through = target.closest<HTMLElement>('[data-watch-through]');
+      if (through) {
+        openBulkWatchModal(through, 'previous', through.dataset.seriesId || '', through.dataset.season || '', through.dataset.episodeOrder || '', through.dataset.tvdbId || '', through.dataset.episode || '');
+        return;
+      }
       const btn = target.closest<HTMLElement>('[data-action]');
       if (!btn) return;
 
@@ -2395,7 +2462,9 @@ const bottomNavItem = (active: boolean) =>
         const seriesId = showTmdbId || tmdbId;
 
         if (mediaType === 'movie' || mediaType === 'episode') {
-          await openWatchHistoryModal(btn, tmdbId, mediaType, card.dataset.showTmdbId || '', card.dataset.season || '', card.dataset.episodeNumber || '', card.dataset.showTvdbId || '', mediaId, card.dataset.airDate || '');
+          const oneClick = document.getElementById('watch-history-modal')?.dataset.oneClickWatched === 'true';
+          const open = oneClick && !isWatched ? quickMarkWatched : openWatchHistoryModal;
+          await open(btn, tmdbId, mediaType, card.dataset.showTmdbId || '', card.dataset.season || '', card.dataset.episodeNumber || '', card.dataset.showTvdbId || '', mediaId, card.dataset.airDate || '');
           return;
         }
 
@@ -2843,6 +2912,17 @@ const bottomNavItem = (active: boolean) =>
 
     // Bust bfcache on every page so back/forward always shows fresh server state
     window.addEventListener('pageshow', (e) => { if (e.persisted) location.reload(); });
+
+    // #150: a blurred spoiler is revealed by clicking it (capture phase, so a
+    // spoiler inside a link reveals instead of navigating). Only kinds the
+    // user enabled are blurred, so only those swallow the click.
+    document.addEventListener('click', (e) => {
+      const el = (e.target as Element).closest<HTMLElement>('[data-spoiler]:not([data-spoiler-revealed])');
+      if (!el || !document.documentElement.classList.contains(`spoil-${el.dataset.spoiler}`)) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      el.setAttribute('data-spoiler-revealed', '');
+    }, true);
 
     // Reveal blurred adult posters on click (capture phase so it fires before <a> navigation).
     // Also reveals the backdrop on the same page, which cannot be clicked directly.

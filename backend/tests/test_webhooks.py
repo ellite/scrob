@@ -3,7 +3,7 @@ import unittest
 from datetime import datetime
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 os.environ.setdefault("SECRET_KEY", "test-secret")
 os.environ.setdefault("DATABASE_URL", "postgresql+asyncpg://test:test@localhost/test")
@@ -131,10 +131,25 @@ class WriteWatchEventDedupTests(IsolatedAsyncioTestCase):
         # Simulates media.scrobble having already written a WatchEvent moments
         # ago, then media.stop firing for the same viewing. Not an echo, so
         # callers scrobbling this onward should still treat it as real (#369).
+        # Even though WatchEvent is not re-added, PlaybackProgress is still deleted (#584).
         db = _FakeDB(queued_scalars=[123])  # a recent WatchEvent id is found
         result = await _write_watch_event(db, user_id=1, media_id=2, progress_percent=1.0, progress_seconds=120, completed=True)
         self.assertEqual(len(db.added), 0)
         self.assertTrue(result)
+        delete_stmts = [str(s) for s in db.executed_statements if "playback_progress" in str(s).lower()]
+        self.assertEqual(len(delete_stmts), 1)
+        self.assertIn("DELETE FROM playback_progress", delete_stmts[0])
+
+    async def test_duplicate_completed_event_criteria_preserves_recent_rewatches(self):
+        # When duplicate WatchEvent has a known watched_at, the progress delete
+        # statement includes conditions restricting deletion to progress <= completed_at.
+        recent_watch = SimpleNamespace(watched_at=datetime(2026, 11, 1, 20, 0, 0), created_at=None)
+        db = _FakeDB(queued_scalars=[recent_watch])
+        result = await _write_watch_event(db, user_id=1, media_id=2, progress_percent=1.0, progress_seconds=120, completed=True)
+        self.assertTrue(result)
+        delete_stmts = [str(s) for s in db.executed_statements if "playback_progress" in str(s).lower()]
+        self.assertEqual(len(delete_stmts), 1)
+        self.assertIn("playback_progress.updated_at <=", delete_stmts[0].lower())
 
     async def test_echo_of_a_just_pushed_mark_watched_is_skipped(self):
         # Regression for #247/#251: pushing "mark watched" to Jellyfin/Emby can
@@ -142,6 +157,7 @@ class WriteWatchEventDedupTests(IsolatedAsyncioTestCase):
         # event is typically old (imported history), so the 5-minute dedup
         # above never catches it and it used to land as a brand new WatchEvent
         # stamped at push time - even though no recent duplicate is queued here.
+        # #584: echo consumption still cleans up lingering PlaybackProgress.
         mark_pushed_watched(user_id=1, media_id=2)
         db = _FakeDB(queued_scalars=[None])
         result = await _write_watch_event(db, user_id=1, media_id=2, progress_percent=1.0, progress_seconds=120, completed=True)
@@ -149,6 +165,10 @@ class WriteWatchEventDedupTests(IsolatedAsyncioTestCase):
         # False here is the signal callers use to also skip scrobbling this
         # row onward to Trakt/MDBList/Simkl/Bingebase (#369).
         self.assertFalse(result)
+        delete_stmts = [str(s) for s in db.executed_statements if "playback_progress" in str(s).lower()]
+        self.assertEqual(len(delete_stmts), 1)
+        self.assertIn("DELETE FROM playback_progress", delete_stmts[0])
+        self.assertIn("playback_progress.updated_at <=", delete_stmts[0].lower())
 
     async def test_echo_suppression_is_scoped_to_the_pushed_user_and_media(self):
         mark_pushed_watched(user_id=1, media_id=2)
@@ -1082,6 +1102,9 @@ class _FastPathScalars:
     def first(self):
         return self._item
 
+    def all(self):
+        return [] if self._item is None else [self._item]
+
 
 class _FastPathResult:
     def __init__(self, item):
@@ -1219,9 +1242,12 @@ class ResolveTvdbEpisodeToTmdbPositionTests(IsolatedAsyncioTestCase):
             patch("routers.webhooks.get_mapping_by_tvdb_position", AsyncMock(return_value=None)),
             patch("routers.webhooks.ensure_episode_order_mapping_for_season", AsyncMock(return_value=[new_mapping])),
             patch("routers.webhooks.reconcile_divergent_episode_media", AsyncMock()) as reconcile_mock,
+            patch("routers.webhooks.refresh_episode_orders_for_show", AsyncMock()) as refresh_mock,
         ):
             result = await _resolve_tvdb_episode_to_tmdb_position(db, show, 2, 1, "tmdb-key", "tvdb-key")
         self.assertEqual(result, (1, 25))
+        # #598: the stored TVDB orders are rebuilt from the grown mapping.
+        refresh_mock.assert_awaited_once_with(db, show, "tmdb-key", "tvdb-key", force_mapping=False)
         reconcile_mock.assert_awaited_once_with(db, show, season_number=2)
 
     async def test_returns_none_when_genuinely_unmapped(self):
@@ -2131,7 +2157,7 @@ class FindOrCreateMediaKodiShowIdTests(IsolatedAsyncioTestCase):
         right = SimpleNamespace(id=50001, media_type=MediaType.episode, show_id=1,
                                 season_number=3, episode_number=6)
         show = SimpleNamespace(id=1, tmdb_id=214546)
-        db = _QueuedResultDB([SimpleNamespace(tmdb_id=214546), wrong, right])
+        db = _QueuedResultDB([SimpleNamespace(id=1, tmdb_id=214546), wrong, right])
 
         with patch("routers.webhooks._find_or_create_show", AsyncMock(return_value=show)):
             result = await find_or_create_media_kodi(self._episode_data(), db)
@@ -2142,7 +2168,7 @@ class FindOrCreateMediaKodiShowIdTests(IsolatedAsyncioTestCase):
         episode = SimpleNamespace(id=50001, media_type=MediaType.episode, show_id=1,
                                   season_number=3, episode_number=6)
         show = SimpleNamespace(id=1, tmdb_id=999)
-        db = _QueuedResultDB([SimpleNamespace(tmdb_id=999), episode])
+        db = _QueuedResultDB([SimpleNamespace(id=1, tmdb_id=999), episode])
 
         with patch("routers.webhooks._find_or_create_show", AsyncMock(return_value=show)):
             result = await find_or_create_media_kodi(self._episode_data(), db)
@@ -2170,7 +2196,7 @@ class FindOrCreateMediaKodiShowIdTests(IsolatedAsyncioTestCase):
         show = SimpleNamespace(id=1, tmdb_id=214546)
         created = SimpleNamespace(id=60001, media_type=MediaType.episode, show_id=1,
                                   season_number=3, episode_number=6)
-        db = _QueuedResultDB([SimpleNamespace(tmdb_id=214546), None, None])
+        db = _QueuedResultDB([SimpleNamespace(id=1, tmdb_id=214546), None, None])
 
         with patch("routers.webhooks._find_or_create_show", AsyncMock(return_value=show)),              patch("routers.webhooks._resolve_tvdb_fallback", AsyncMock(return_value=(None, None, None))),              patch("routers.webhooks.enrich_media_safely", AsyncMock(return_value=created)),              patch("routers.webhooks.create_media_safely",
                    AsyncMock(return_value=(created, True))) as create_mock:
@@ -2197,6 +2223,35 @@ class FindOrCreateMediaKodiShowIdTests(IsolatedAsyncioTestCase):
         create_mock.assert_not_awaited()
 
 
+class FindOrCreateMediaKodiMovieTests(IsolatedAsyncioTestCase):
+    """#537: a Kodi movie payload with a TMDB id must not fall back to a title
+    search when the movie is new - the first hit can be a different film that
+    shares the title (Evolution 2001 vs 2026)."""
+
+    def _data(self, **overrides):
+        data = {"media_type": "movie", "title": "Evolution", "year": 2026, "tmdb_id": "1234567"}
+        data.update(overrides)
+        return data
+
+    async def test_new_movie_with_tmdb_id_is_created_under_that_id(self):
+        created = SimpleNamespace(id=9, media_type=MediaType.movie)
+        db = _QueuedResultDB([None])
+        with patch("routers.webhooks.tmdb.search_movies", AsyncMock()) as search, \
+             patch("routers.webhooks.enrich_media", AsyncMock()), \
+             patch("routers.webhooks.create_media_safely",
+                   AsyncMock(return_value=(created, True))) as create_mock:
+            result = await find_or_create_media_kodi(self._data(), db)
+        self.assertIs(result, created)
+        search.assert_not_awaited()
+        self.assertEqual(create_mock.await_args.args[1], 1234567)
+
+    async def test_movie_without_tmdb_id_still_uses_title_search(self):
+        found = SimpleNamespace(id=3, media_type=MediaType.movie)
+        db = _QueuedResultDB([found])
+        result = await find_or_create_media_kodi(self._data(tmdb_id=None), db)
+        self.assertIs(result, found)
+
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -2216,6 +2271,51 @@ class JellyfinEventUserFilterTests(unittest.TestCase):
         self.assertEqual(flat["server_user_id"], "abc")
         self.assertEqual(nested["server_user_id"], "def")
 
+    def _emby_stop(self, user_id):
+        # playback.stop in the shape Emby's Webhooks plugin sends: the user is
+        # only named in a top-level "User" object, its Session has no UserId.
+        return {
+            "Event": "playback.stop",
+            "User": {"Name": "bob", "Id": user_id},
+            "Item": {"Type": "Movie", "Id": "1", "Name": "Heat"},
+            "Session": {"Client": "Emby Web", "DeviceName": "tv", "DeviceId": "d", "Id": "s1"},
+            "PlaybackInfo": {"PlayedToCompletion": True},
+        }
+
+    def test_emby_payload_exposes_the_user_object_id(self):
+        from routers.webhooks import parse_jellyfin_payload
+        data = parse_jellyfin_payload(self._emby_stop("bbbbbbbb111122223333444444444444"))
+        self.assertEqual(data["server_user_id"], "bbbbbbbb111122223333444444444444")
+        self.assertEqual(data["username"], "bob")
+        # A flat payload naming the user only in a "User" object works the same.
+        flat = parse_jellyfin_payload({"NotificationType": "PlaybackStop", "ItemType": "Movie",
+                                       "User": {"Name": "bob", "Id": "u-1"}})
+        self.assertEqual(flat["server_user_id"], "u-1")
+        self.assertEqual(flat["username"], "bob")
+
+    def test_user_object_is_only_a_fallback(self):
+        from routers.webhooks import parse_jellyfin_payload
+        flat = parse_jellyfin_payload({"NotificationType": "PlaybackStop", "ItemType": "Movie", "UserId": "jf-1",
+                                       "NotificationUsername": "alice", "User": {"Name": "bob", "Id": "u-1"}})
+        self.assertEqual(flat["server_user_id"], "jf-1")
+        self.assertEqual(flat["username"], "alice")
+        nested = parse_jellyfin_payload({
+            "NotificationType": "PlaybackStop",
+            "Item": {"Type": "Movie", "Id": "1"},
+            "Session": {"UserId": "jf-2", "UserName": "carol"},
+            "User": {"Name": "bob", "Id": "u-1"},
+        })
+        self.assertEqual(nested["server_user_id"], "jf-2")
+        self.assertEqual(nested["username"], "carol")
+
+    def test_emby_play_of_another_user_is_detected(self):
+        from routers.webhooks import _jellyfin_event_for_other_user, parse_jellyfin_payload
+        conn = SimpleNamespace(server_user_id="aaaaaaaa-1111-2222-3333-444444444444")
+        other = parse_jellyfin_payload(self._emby_stop("bbbbbbbb111122223333444444444444"))
+        own = parse_jellyfin_payload(self._emby_stop("AAAAAAAA111122223333444444444444"))
+        self.assertTrue(_jellyfin_event_for_other_user(other, conn))
+        self.assertFalse(_jellyfin_event_for_other_user(own, conn))
+
     def test_other_user_is_detected_ignoring_dashes_and_case(self):
         from routers.webhooks import _jellyfin_event_for_other_user
         conn = SimpleNamespace(server_user_id="AAAAAAAA-1111-2222-3333-444444444444")
@@ -2227,3 +2327,72 @@ class JellyfinEventUserFilterTests(unittest.TestCase):
         self.assertFalse(_jellyfin_event_for_other_user({"server_user_id": None}, SimpleNamespace(server_user_id="x")))
         self.assertFalse(_jellyfin_event_for_other_user({"server_user_id": "x"}, SimpleNamespace(server_user_id=None)))
         self.assertFalse(_jellyfin_event_for_other_user({"server_user_id": "x"}, None))
+
+
+class _EmptyDB:
+    """Every query finds nothing: the item is unknown to Scrob."""
+
+    async def execute(self, stmt):
+        res = MagicMock()
+        res.scalars.return_value.first.return_value = None
+        res.scalar_one_or_none.return_value = None
+        return res
+
+
+class IgnoreUnmatchedWebhookTests(IsolatedAsyncioTestCase):
+    """#551, #252: a connection set to ignore unmatched items drops a title
+    with no TMDB match instead of creating an unmatched stub for it."""
+
+    def _movie(self, **extra):
+        return {
+            "media_type": "movie", "tmdb_id": None, "title": "Family Vacation 2024", "year": 2024,
+            "season_number": None, "episode_number": None, "jellyfin_id": "home-1",
+            "plex_rating_key": None, "grandparent_tmdb_id": None, "series_tmdb_id": None,
+            **extra,
+        }
+
+    async def _jellyfin(self, data):
+        created = SimpleNamespace(id=1, media_type=MediaType.movie)
+        with patch("routers.webhooks.tmdb.search_movies", AsyncMock(return_value={"results": []})), \
+             patch("routers.webhooks.create_media_safely", AsyncMock(return_value=(created, True))) as create, \
+             patch("routers.webhooks.enrich_media", AsyncMock()):
+            result = await find_or_create_media_jellyfin(data, _EmptyDB(), api_key="k")
+        return result, create
+
+    async def _plex(self, data):
+        created = SimpleNamespace(id=1, media_type=MediaType.movie)
+        with patch("routers.webhooks.tmdb.search_movies", AsyncMock(return_value={"results": []})), \
+             patch("routers.webhooks._translate_plex_tvdb_episode_position", AsyncMock()), \
+             patch("routers.webhooks.create_media_safely", AsyncMock(return_value=(created, True))) as create, \
+             patch("routers.webhooks.enrich_media", AsyncMock()):
+            result = await find_or_create_media_plex(data, _EmptyDB(), api_key="k")
+        return result, create
+
+    async def test_jellyfin_unmatched_item_is_dropped_when_ignored(self):
+        data = self._movie(skip_unmatched=True)
+        result, create = await self._jellyfin(data)
+        self.assertIsNone(result)
+        create.assert_not_awaited()
+        self.assertEqual(
+            webhooks._unidentified_response(data)["reason"], "unmatched item ignored (connection setting)",
+        )
+
+    async def test_jellyfin_unmatched_item_is_still_stubbed_by_default(self):
+        result, create = await self._jellyfin(self._movie())
+        self.assertIsNotNone(result)
+        create.assert_awaited_once()
+
+    async def test_jellyfin_matched_item_is_kept_when_ignoring(self):
+        result, create = await self._jellyfin(self._movie(tmdb_id="603", skip_unmatched=True))
+        self.assertIsNotNone(result)
+        create.assert_awaited_once()
+
+    async def test_plex_unmatched_item_is_dropped_when_ignored(self):
+        result, create = await self._plex(self._movie(skip_unmatched=True))
+        self.assertIsNone(result)
+        create.assert_not_awaited()
+
+    async def test_plex_unmatched_item_is_still_stubbed_by_default(self):
+        result, create = await self._plex(self._movie())
+        self.assertIsNotNone(result)
+        create.assert_awaited_once()

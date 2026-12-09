@@ -1,7 +1,7 @@
 import re
 from pydantic import BaseModel, EmailStr, Field, SecretStr, field_validator, model_validator, ConfigDict
 import re
-from typing import Optional
+from typing import Literal, Optional
 from datetime import datetime
 from models.base import UserRole, MediaType, PrivacyLevel
 
@@ -15,6 +15,8 @@ class UserBase(BaseModel):
 
 class UserCreate(UserBase):
     password: str
+    # Required only while the instance has no users (#81).
+    setup_token: Optional[str] = None
 
 class User(UserBase):
     # Overrides UserBase's EmailStr - this is a response model, serializing
@@ -120,6 +122,11 @@ class TotpBackupCodeItem(BaseModel):
 
 class TotpBackupCodesResponse(BaseModel):
     codes: list[TotpBackupCodeItem]
+
+class HomeSection(BaseModel):
+    key: str = Field(min_length=1, max_length=40)
+    visible: bool = True
+
 
 class UserSettings(BaseModel):
     tmdb_api_key: Optional[str] = None
@@ -234,9 +241,15 @@ class UserSettings(BaseModel):
     default_collection_tab: Optional[bool] = None
     shuffle_next_up: Optional[bool] = None
     minimalist_next_up: Optional[bool] = None
+    rating_source: Optional[Literal["tmdb", "imdb", "tomatometer", "popcornmeter", "metacritic", "letterboxd", "trakt"]] = None
+    rating_show_tmdb: Optional[bool] = None
     next_up_by_recent_watch: Optional[bool] = None
     hide_watched_from_recently_added: Optional[bool] = None
     condense_history_by_show: Optional[bool] = None
+    one_click_watched: Optional[bool] = None
+    home_sections: Optional[list[HomeSection]] = Field(default=None, max_length=30)
+    view_modes: Optional[dict[Literal["next_up", "movies", "shows"], Literal["grid", "list"]]] = None
+    spoiler_protection: Optional[dict[Literal["titles", "overviews", "images", "ratings", "runtime", "comments"], bool]] = None
     rate_prompt_movies: Optional[bool] = None
     rate_prompt_episodes: Optional[bool] = None
     duplicate_watch_window_minutes: Optional[int] = Field(default=None, ge=0)
@@ -330,6 +343,7 @@ class MediaServerConnectionBase(BaseModel):
     sync_watched: bool = True
     sync_ratings: bool = True
     sync_playback: bool = True
+    ignore_unmatched: bool = False
     push_watched: bool = False
     push_collection: bool = False
     push_playback: bool = False
@@ -361,6 +375,7 @@ class MediaServerConnectionUpdate(BaseModel):
     sync_watched: Optional[bool] = None
     sync_ratings: Optional[bool] = None
     sync_playback: Optional[bool] = None
+    ignore_unmatched: Optional[bool] = None
     push_watched: Optional[bool] = None
     push_collection: Optional[bool] = None
     push_playback: Optional[bool] = None
@@ -382,6 +397,13 @@ class MediaServerConnectionResponse(MediaServerConnectionBase):
     created_at: datetime
     scrobble_percent: int = 90
 
+    @field_validator("ignore_unmatched", mode="before")
+    @classmethod
+    def _unset_ignore_unmatched(cls, v):
+        # A connection built in memory and never flushed has no column
+        # default applied yet.
+        return bool(v)
+
     @model_validator(mode="after")
     def redact_cloud_credentials(self):
         if self.type in ("stremio", "arvio"):
@@ -398,12 +420,14 @@ class ScrobbleConnectionCreate(BaseModel):
     sync_collection: bool = True
     sync_watched: bool = True
     sync_playback: bool = True
+    ignore_unmatched: bool = False
 
 
 class ScrobbleConnectionUpdate(BaseModel):
     sync_collection: Optional[bool] = None
     sync_watched: Optional[bool] = None
     sync_playback: Optional[bool] = None
+    ignore_unmatched: Optional[bool] = None
     scrobble_percent: Optional[int] = Field(default=None, ge=1, le=100)
 
 
@@ -530,6 +554,13 @@ class PublicProfileResponse(BaseModel):
     followers: list[dict] = []
     following: list[dict] = []
     is_following: bool = False
+
+    # A profile row created by saving a single setting (e.g. the metadata
+    # language or an avatar) has NULL genre lists; same guard as UserProfileResponse.
+    @field_validator('movie_genres', 'show_genres', mode='before')
+    @classmethod
+    def _none_to_list(cls, v: object) -> list:
+        return v if v is not None else []
 
 
 class GlobalSettings(BaseModel):

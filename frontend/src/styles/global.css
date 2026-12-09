@@ -123,6 +123,13 @@ html {
   scroll-padding-top: var(--nav-h, 0px);
 }
 
+/* Nav inputs already sit inside the pinned header. Reserving that same header
+   space while one is focused makes caret visibility scroll the page on every
+   keystroke. Keep the offset for content targets, but not for nav input focus. */
+html:has(nav.sticky input:focus) {
+  scroll-padding-top: 0;
+}
+
 body {
   /* No rubber-band bounce on the shell */
   overscroll-behavior: none;
@@ -371,6 +378,28 @@ html.blur-explicit [data-adult-backdrop="true"] img {
   pointer-events: none;
 }
 
+/* ── Spoiler protection (#150) ──────────────────────────────────────────── */
+html.spoil-title [data-spoiler="title"]:not([data-spoiler-revealed]),
+html.spoil-overview [data-spoiler="overview"]:not([data-spoiler-revealed]),
+html.spoil-rating [data-spoiler="rating"]:not([data-spoiler-revealed]),
+html.spoil-runtime [data-spoiler="runtime"]:not([data-spoiler-revealed]),
+html.spoil-comments [data-spoiler="comments"]:not([data-spoiler-revealed]) {
+  filter: blur(6px);
+  cursor: pointer;
+  user-select: none;
+  transition: filter 0.2s ease;
+}
+html.spoil-comments [data-spoiler="comments"]:not([data-spoiler-revealed]) > * {
+  pointer-events: none;
+}
+html.spoil-image [data-spoiler="image"]:not([data-spoiler-revealed]) img {
+  filter: blur(20px);
+  transition: filter 0.2s ease;
+}
+html.spoil-image [data-spoiler="image"]:not([data-spoiler-revealed]) {
+  cursor: pointer;
+}
+
 /* ── Typography ─────────────────────────────────────────────────────────── */
 .page-title {
   @apply text-3xl font-bold text-zinc-100 tracking-tight;
@@ -444,4 +473,15 @@ video::-webkit-media-text-track-display,
 video::-webkit-media-text-track-display-backdrop,
 video::-webkit-media-text-track-container {
   font-size: clamp(1.1rem, 2vw, 2.2rem) !important;
+}
+
+/* Compact poster marks; detail and connection logos retain their sizing. */
+.ext-rt svg[data-rating-source="imdb"] {
+  width: 18px;
+  height: 12px;
+}
+
+.ext-rt svg[data-rating-source="trakt"] {
+  width: 12px;
+  height: 12px;
 }

@@ -62,11 +62,13 @@ _MEDIA_CONNECTION_FIELDS = (
     "type", "name", "url", "token", "server_user_id", "server_username",
     "sync_collection", "sync_watched", "sync_ratings", "sync_playback",
     "push_watched", "push_collection", "push_playback", "push_ratings",
+    "ignore_unmatched",
 )
 
 _SCROBBLE_CONNECTION_FIELDS = (
     "type", "name", "server_user_id", "server_username",
     "sync_collection", "sync_watched", "sync_playback",
+    "ignore_unmatched",
 )
 
 

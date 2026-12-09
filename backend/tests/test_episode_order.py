@@ -618,6 +618,42 @@ class EnsureEpisodeOrderMappingForSeasonTests(unittest.IsolatedAsyncioTestCase):
         db.add_all.assert_called_once()
         db.begin_nested.assert_called_once()
 
+    async def test_new_episode_in_a_partly_mapped_season_is_still_mapped(self) -> None:
+        # #598: TVDB season 3 already has episode 0 mapped from when the show
+        # was younger; a webhook now reports 3x1, a newly aired episode.
+        existing = SimpleNamespace(
+            tmdb_season_number=1, tmdb_episode_number=9, tvdb_season_number=3,
+            tvdb_episode_number=0, tvdb_id=650,
+        )
+        db = self._db([existing])
+        ctx, _ = self._one_matchable_episode()
+        with ctx[0], ctx[1], ctx[2], ctx[3], ctx[4]:
+            without_episode = await ensure_episode_order_mapping_for_season(
+                db, self._show(), 3, "tmdb-key", "tvdb-key"
+            )
+            with_episode = await ensure_episode_order_mapping_for_season(
+                db, self._show(), 3, "tmdb-key", "tvdb-key", episode_number=1
+            )
+        self.assertEqual(without_episode, [])
+        self.assertEqual(len(with_episode), 1)
+        self.assertEqual(
+            (with_episode[0].tvdb_season_number, with_episode[0].tvdb_episode_number), (3, 1)
+        )
+
+    async def test_already_mapped_episode_returns_empty(self) -> None:
+        existing = SimpleNamespace(
+            tmdb_season_number=2, tmdb_episode_number=1, tvdb_season_number=3,
+            tvdb_episode_number=1, tvdb_id=700,
+        )
+        db = self._db([existing])
+        ctx, get_show = self._one_matchable_episode()
+        with ctx[0], ctx[1], ctx[2], ctx[3], ctx[4]:
+            result = await ensure_episode_order_mapping_for_season(
+                db, self._show(), 3, "tmdb-key", "tvdb-key", episode_number=1
+            )
+        self.assertEqual(result, [])
+        get_show.assert_not_awaited()
+
     async def test_fetch_failure_returns_empty_instead_of_raising(self) -> None:
         db = AsyncMock()
         db.execute.return_value = _EmptyResult()
@@ -946,7 +982,7 @@ class ReconcileDivergentEpisodeMediaTests(unittest.IsolatedAsyncioTestCase):
             SimpleNamespace(tmdb_season_number=1, tmdb_episode_number=1, tvdb_season_number=1, tvdb_episode_number=1),
         ])
         stats = await reconcile_divergent_episode_media(db, self._show())
-        self.assertEqual(stats, {"merged": 0, "checked": 0})
+        self.assertEqual(stats, {"merged": 0, "relocated": 0, "checked": 0})
 
     async def test_no_op_when_only_one_side_of_the_pair_exists(self) -> None:
         canonical = Media(id=1, tmdb_id=100, media_type=MediaType.episode, show_id=9, season_number=1, episode_number=25)
@@ -958,6 +994,53 @@ class ReconcileDivergentEpisodeMediaTests(unittest.IsolatedAsyncioTestCase):
         ]
         stats = await reconcile_divergent_episode_media(db, self._show())
         self.assertEqual(stats["merged"], 0)
+
+    async def test_moves_a_divergent_row_when_nothing_sits_at_the_tmdb_position(self) -> None:
+        # #598: every play of a newly aired episode came in TVDB-numbered, so
+        # there is no TMDB-numbered row to merge into - the row is moved.
+        divergent = Media(id=2, tmdb_id=None, tvdb_id=700, media_type=MediaType.episode, show_id=9, season_number=2, episode_number=10)
+        db = AsyncMock()
+        db.begin_nested = MagicMock(return_value=_NestedTxn())
+        db.flush = AsyncMock()
+        holder = MagicMock()
+        holder.first.return_value = None
+        db.execute.side_effect = [
+            _ExistingResult([SimpleNamespace(tmdb_season_number=1, tmdb_episode_number=24, tvdb_season_number=2, tvdb_episode_number=10, tvdb_id=700, tmdb_episode_id=5555)]),
+            _ScalarOneResult(None),  # nothing at the TMDB position
+            _ScalarOneResult(divergent),
+            holder,  # no other row holds TMDB id 5555
+        ]
+        stats = await reconcile_divergent_episode_media(db, self._show())
+        self.assertEqual(stats, {"merged": 0, "relocated": 1, "checked": 1})
+        self.assertEqual((divergent.season_number, divergent.episode_number, divergent.tmdb_id, divergent.tvdb_id), (1, 24, 5555, 700))
+
+    async def test_does_not_move_when_the_tmdb_id_belongs_to_another_row(self) -> None:
+        divergent = Media(id=2, tmdb_id=None, tvdb_id=700, media_type=MediaType.episode, show_id=9, season_number=2, episode_number=10)
+        db = AsyncMock()
+        db.begin_nested = MagicMock(return_value=_NestedTxn())
+        holder = MagicMock()
+        holder.first.return_value = (99,)
+        db.execute.side_effect = [
+            _ExistingResult([SimpleNamespace(tmdb_season_number=1, tmdb_episode_number=24, tvdb_season_number=2, tvdb_episode_number=10, tvdb_id=700, tmdb_episode_id=5555)]),
+            _ScalarOneResult(None),
+            _ScalarOneResult(divergent),
+            holder,
+        ]
+        stats = await reconcile_divergent_episode_media(db, self._show())
+        self.assertEqual(stats["relocated"], 0)
+        self.assertEqual((divergent.season_number, divergent.episode_number), (2, 10))
+
+    async def test_does_not_move_an_unrelated_row_at_the_tvdb_position(self) -> None:
+        unrelated = Media(id=2, tmdb_id=None, tvdb_id=123, media_type=MediaType.episode, show_id=9, season_number=2, episode_number=10)
+        db = AsyncMock()
+        db.execute.side_effect = [
+            _ExistingResult([SimpleNamespace(tmdb_season_number=1, tmdb_episode_number=24, tvdb_season_number=2, tvdb_episode_number=10, tvdb_id=700, tmdb_episode_id=5555)]),
+            _ScalarOneResult(None),
+            _ScalarOneResult(unrelated),
+        ]
+        stats = await reconcile_divergent_episode_media(db, self._show())
+        self.assertEqual(stats["relocated"], 0)
+        self.assertEqual((unrelated.season_number, unrelated.episode_number), (2, 10))
 
     async def test_merges_a_genuinely_divergent_pair(self) -> None:
         canonical = Media(id=1, tmdb_id=100, media_type=MediaType.episode, show_id=9, season_number=1, episode_number=25)
@@ -978,7 +1061,7 @@ class ReconcileDivergentEpisodeMediaTests(unittest.IsolatedAsyncioTestCase):
             None,  # update(Comment)
         ]
         stats = await reconcile_divergent_episode_media(db, self._show())
-        self.assertEqual(stats, {"merged": 1, "checked": 1})
+        self.assertEqual(stats, {"merged": 1, "relocated": 0, "checked": 1})
         db.delete.assert_awaited_once_with(divergent)
 
     async def test_merges_a_divergent_row_identified_by_tvdb_id(self) -> None:
@@ -999,7 +1082,7 @@ class ReconcileDivergentEpisodeMediaTests(unittest.IsolatedAsyncioTestCase):
             None,  # update(Comment)
         ]
         stats = await reconcile_divergent_episode_media(db, self._show())
-        self.assertEqual(stats, {"merged": 1, "checked": 1})
+        self.assertEqual(stats, {"merged": 1, "relocated": 0, "checked": 1})
         db.delete.assert_awaited_once_with(divergent)
 
     async def test_does_not_merge_when_tvdb_id_differs_even_if_tmdb_id_collides(self) -> None:
@@ -1059,7 +1142,7 @@ class ReconcileDivergentEpisodeMediaTests(unittest.IsolatedAsyncioTestCase):
             _ScalarOneResult(Media(id=2, tmdb_id=700, media_type=MediaType.episode, show_id=9, season_number=2, episode_number=1)),
         ]
         stats = await reconcile_divergent_episode_media(db, self._show())
-        self.assertEqual(stats, {"merged": 0, "checked": 1})
+        self.assertEqual(stats, {"merged": 0, "relocated": 0, "checked": 1})
 
 
 class RunEpisodeOrderMappingReconciliationTests(unittest.IsolatedAsyncioTestCase):
@@ -1308,6 +1391,51 @@ class BuildOrderPositionsTests(_PositionsDB):
 
             batched = await _eo.get_positions_for_series(db, [(555, "tmdb:group:xyz")])
             self.assertEqual(batched[(555, "tmdb:group:xyz")][(1, 1)].display_season, 1)
+
+    async def test_forced_tvdb_rebuild_refreshes_stale_bridge(self) -> None:
+        # Live #577 data: TMDB S5E16 and TVDB S10E16 have no external-id
+        # link and disagree by 18 days. Existing positions/bridge omit E16.
+        async with self.Session() as db:
+            show = ShowModel(tmdb_id=312415, tvdb_id=369316, title="QI XL")
+            db.add(show)
+            db.add(EpisodeOrderMapping(
+                series_tmdb_id=312415, tmdb_season_number=5, tmdb_episode_number=15,
+                tmdb_episode_id=8108487, tvdb_id=7646416,
+                tvdb_season_number=10, tvdb_episode_number=15, match_method="title_date",
+            ))
+            db.add(_eo.ShowEpisodePosition(
+                series_tmdb_id=312415, order_key="tvdb:official",
+                display_season=10, display_episode=15, tmdb_episode_id=8108487,
+                tmdb_season_number=5, tmdb_episode_number=15,
+            ))
+            await db.commit()
+            canonical = [dict(id=7573146, season_number=5, episode_number=16,
+                              name="Just the Job", air_date="2013-08-31")]
+            alternate = [dict(id=7646417, seasonNumber=10, number=16,
+                              name="Just the Job", aired="2013-08-13")]
+            progress = AsyncMock()
+            with (
+                patch.object(_eo, "_get_tvdb_id_for_show", AsyncMock(return_value=(369316, {}))),
+                patch.object(_eo, "_fetch_show_episodes", AsyncMock(return_value=(canonical, alternate))) as fetch,
+                patch.object(_tmdb, "get_episode_external_ids", AsyncMock(return_value={})),
+            ):
+                cached = await _eo.build_order_positions(
+                    db, 312415, "tvdb:official", show=show,
+                    tmdb_api_key="k", tvdb_api_key="t",
+                )
+                self.assertTrue(cached["cached"])
+                fetch.assert_not_awaited()
+                await _eo.build_order_positions(
+                    db, 312415, "tvdb:official", show=show,
+                    tmdb_api_key="k", tvdb_api_key="t", force=True, on_progress=progress,
+                )
+                self.assertIsNone(fetch.call_args.args[-1])
+                progress.assert_awaited()
+            await db.commit()
+            self.assertEqual(
+                await _eo.resolve_display_to_canonical(db, 312415, "tvdb:official", 10, 16),
+                (5, 16),
+            )
 
     async def test_rebuild_is_skipped_without_force(self) -> None:
         payload = {"groups": [{"order": 0, "episodes": [
@@ -1803,3 +1931,27 @@ class ApplyDefaultEpisodeOrderEndpointTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BroadcastDateDriftTests(unittest.IsolatedAsyncioTestCase):
+    async def test_distinctive_title_matches_across_broadcast_drift_and_probe(self):
+        # More than ten episodes also exercises the preflight sample.
+        titles = [f'Distinctive topic {i}' for i in range(15)] + ['Just the Job']
+        canonical = [dict(id=i, season_number=5, episode_number=i, name=t, air_date='2013-08-13') for i, t in enumerate(titles, 1)]
+        alternate = [dict(id=i+100, seasonNumber=10, number=i, name=t, aired='2013-08-31') for i, t in enumerate(titles, 1)]
+        with patch('core.episode_order.tmdb.get_episode_external_ids', AsyncMock(return_value={})):
+            mappings = await _match_tmdb_to_tvdb_episodes(canonical, alternate, 312415, 'key')
+        self.assertEqual(len(mappings), 16)
+        self.assertEqual({m.tvdb_season_number for m in mappings}, {10})
+
+    async def test_duplicate_titles_are_ambiguous_across_date_drift(self):
+        canonical = [dict(id=1, season_number=1, episode_number=1, name='Just the Job', air_date='2013-08-13')]
+        alternate = [dict(id=i, seasonNumber=10, number=i, name='Just the Job', aired='2013-08-31') for i in (1, 2)]
+        with patch('core.episode_order.tmdb.get_episode_external_ids', AsyncMock(return_value={})):
+            mappings = await _match_tmdb_to_tvdb_episodes(canonical, alternate, 312415, 'key')
+        self.assertEqual(mappings, [])
+
+    def test_generic_titles_keep_strict_date_guard(self):
+        for title in ('Episode 16', 'Part IV', 'Pilot', 'Special'):
+            with self.subTest(title=title):
+                self.assertFalse(_titles_match(_normalise_title(title), _normalise_title(title), 18))
