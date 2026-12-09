@@ -945,6 +945,8 @@
   "next_up_empty": "Nothing to watch next.",
   "next_up_empty_hint": "Start watching a show to see your next episodes here.",
   "next_up_restore": "Restore to Next Up",
+  "next_up_label_new_season": "New season",
+  "next_up_label_season_finale": "Season finale",
   "next_up_hide_or_drop": "Hide or drop this show",
   "next_up_refresh_progress": [
     {

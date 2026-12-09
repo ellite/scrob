@@ -945,6 +945,8 @@
   "next_up_empty": "Rien à regarder pour le moment.",
   "next_up_empty_hint": "Commencez une série pour voir vos prochains épisodes ici.",
   "next_up_restore": "Remettre dans « À suivre »",
+  "next_up_label_new_season": "Nouvelle saison",
+  "next_up_label_season_finale": "Final de saison",
   "next_up_hide_or_drop": "Masquer ou abandonner cette série",
   "next_up_refresh_progress": [
     {

@@ -1377,6 +1377,70 @@ async def _next_up_remaining_stats(
     return stats
 
 
+def _next_up_label(season_number: int | None, episode_number: int | None, season_episode_count: int | None) -> str | None:
+    """Status label for a Next Up item (#195): "new_season" for episode 1 of
+    season 2 or later, "season_finale" for the last episode of a season, else None.
+
+    season_episode_count is the season's full episode count from TMDB (including
+    episodes that haven't aired yet), so the last aired episode of a season that
+    is still airing is not mistaken for its finale. Specials (season 0) and
+    one-episode seasons never get a finale label. A missing count yields no
+    finale label rather than a guess.
+    """
+    if not season_number or not episode_number:
+        return None
+    if episode_number == 1 and season_number > 1:
+        return "new_season"
+    if season_episode_count and season_episode_count > 1 and episode_number == season_episode_count:
+        return "season_finale"
+    return None
+
+
+def _season_episode_count(show: Media | None, season_number: int | None) -> int | None:
+    for s in ((show.tmdb_data or {}).get("seasons") or []) if show else []:
+        if s.get("season_number") == season_number:
+            return s.get("episode_count")
+    return None
+
+
+def _next_up_label_for(media: Media) -> str | None:
+    """_next_up_label for one Next Up episode, corrected with the show's own
+    airing data (#195). TMDB lists only the aired episodes of some running
+    seasons (talk, daily, reality, anime), so the season's episode_count can
+    equal the last aired episode week after week. last_episode_to_air.episode_type
+    is the authoritative signal when present; next_episode_to_air proves the
+    season goes on. Reads only the stored tmdb_data (no extra call).
+    """
+    season, episode = media.season_number, media.episode_number
+    if not season or not episode:
+        return None
+    label = _next_up_label(season, episode, _season_episode_count(media.show, season))
+    if label == "new_season":
+        return label
+    data = (media.show.tmdb_data or {}) if media.show else {}
+    last = data.get("last_episode_to_air") or {}
+    if last.get("season_number") == season and last.get("episode_number") == episode:
+        episode_type = last.get("episode_type")
+        if episode_type == "finale":
+            return "season_finale"
+        if episode_type:
+            return None
+    nxt = data.get("next_episode_to_air") or {}
+    if nxt.get("season_number") == season and (nxt.get("episode_number") or 0) > episode:
+        return None
+    return label
+
+
+def _clear_label_for_custom_order(items: list[dict]) -> None:
+    """The label is computed from TMDB's aired numbering; a card on another
+    episode order (#174) shows different numbers, so it gets no label rather
+    than a contradicting one ("S01E13 - New season")."""
+    for item in items:
+        order = item.get("show_episode_order")
+        if order and order != "tmdb:aired":
+            item["next_up_label"] = None
+
+
 _NEXT_UP_DATE_RECHECK_DAYS = 7
 
 
@@ -1855,7 +1919,8 @@ async def get_next_up(
     )
 
     items = [_format_media_item(m) for m in next_up]
-    for item in items:
+    for media, item in zip(next_up, items):
+        item["next_up_label"] = _next_up_label_for(media)
         item["next_up_hidden"] = item.get("show_id") in hidden_set
         item["dropped"] = item.get("show_id") in dropped_show_ids
         show_stats = remaining_stats.get(item.get("show_id"))
@@ -1864,6 +1929,7 @@ async def get_next_up(
             item["remaining_runtime"] = show_stats["remaining_runtime"]
     if items:
         await enrich_with_state(db, current_user.id, items)
+        _clear_label_for_custom_order(items)
         # After enrichment, which stamps every episode item with that
         # episode's own last_watched_at (null for an unwatched next-up one).
         _attach_show_last_watched(items, last_watched_at)
