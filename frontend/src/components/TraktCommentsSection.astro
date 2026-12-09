@@ -9,6 +9,8 @@ interface Props {
   tvdbId?: number | null;
   seasonNumber?: number;
   episodeNumber?: number;
+  // #150: blur the comment list until revealed (unwatched episode).
+  spoiler?: boolean;
 }
 
 const { mediaType, tmdbId, tvdbId, seasonNumber, episodeNumber } = Astro.props;
@@ -55,7 +57,7 @@ if (token && Astro.locals.settings?.trakt_show_comments && (tmdbId || tvdbId)) {
     )}
   </div>
 
-  <div class="w-full space-y-8">
+  <div class="w-full space-y-8" data-spoiler={Astro.props.spoiler ? "comments" : undefined}>
     {comments.map((comment) => (
       <div class="flex gap-5">
         <div class="w-12 h-12 rounded-2xl bg-gradient-to-br from-zinc-800 to-zinc-900 border border-zinc-700 overflow-hidden flex items-center justify-center text-xl font-black text-zinc-400 shrink-0 shadow-lg">
