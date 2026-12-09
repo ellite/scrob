@@ -1343,6 +1343,7 @@
       ],
       "match": {
         "scope=write": "Approving lets this app view and change your watch history, ratings and lists. It will not be able to change your password, email, or security settings.",
+        "scope=read": "Approving lets this app view your watch history, ratings and lists, but not change anything. It will not be able to change your password, email, or security settings.",
         "scope=*": "Approving lets this app use the \"{scope}\" scope on your account. It will not be able to change your password, email, or security settings."
       }
     }

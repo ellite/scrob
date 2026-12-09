@@ -39,7 +39,7 @@ from core.backup import restore_backup
 from core.setup_token import verify_setup_token, discard_setup_token
 from core.nuvio import NuvioAPIError, parse_profile_id
 import schemas
-from dependencies import get_current_user, oauth2_scheme, DEVICE_TOKEN_TYPE
+from dependencies import get_current_user, oauth2_scheme, DEVICE_TOKEN_SCOPES, DEVICE_TOKEN_TYPE
 from sqlalchemy.orm import selectinload
 from fastapi import File, UploadFile
 from core.timeutil import utcnow
@@ -1776,11 +1776,12 @@ async def verify_2fa_login(
 # --- OAuth 2.0 Device Authorization Grant (RFC 8628), #331 -------------------
 #
 # Lets third-party clients (e.g. the Umbrella Kodi add-on) obtain a
-# write-scoped access token without ever handling the user's password: the
+# read- or write-scoped access token without ever handling the user's password: the
 # client shows a short code, the user approves it from any logged-in browser
 # (so 2FA works untouched), and each grant is independently revocable from
 # Connected Apps. The resulting token is scope-limited - dependencies.py
-# rejects it on every account/security endpoint (see DEVICE_TOKEN_TYPE).
+# rejects it on every account/security endpoint (see DEVICE_TOKEN_TYPE), and
+# a "read" token additionally on every non-GET/HEAD/OPTIONS request.
 #
 # All timestamps here are naive UTC (utcnow), matching the
 # oauth_device_grants columns, so comparisons never mix aware/naive.
@@ -1789,7 +1790,7 @@ DEVICE_CODE_TTL = timedelta(minutes=15)
 DEVICE_ACCESS_TOKEN_TTL = timedelta(hours=24)
 DEVICE_POLL_INTERVAL = 5
 DEVICE_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:device_code"
-SUPPORTED_DEVICE_SCOPES = {"write"}
+SUPPORTED_DEVICE_SCOPES = set(DEVICE_TOKEN_SCOPES)
 # Crockford-ish alphabet: no 0/O/1/I/L to keep the code unambiguous on a TV.
 _USER_CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 
