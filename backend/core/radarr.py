@@ -1,6 +1,6 @@
 import httpx
 import logging
-from typing import Optional, List, Dict, Any, Set
+from typing import Optional, List, Dict, Any, Set, Tuple
 
 from core.arr_library_cache import LibraryCache
 
@@ -19,14 +19,31 @@ _LIBRARY_CACHE: Dict[str, tuple] = _library.store
 
 async def get_all_movie_tmdb_ids(url: str, token: str) -> Optional[Set[int]]:
     """TMDB ids of every movie in Radarr, cached per server; None on failure."""
-    async def fetch() -> Set[int]:
+    lib = await _get_library(url, token)
+    return lib[0] if lib else None
+
+
+async def get_monitored_movie_tmdb_ids(url: str, token: str) -> Optional[Set[int]]:
+    """TMDB ids of movies Radarr has flagged monitored; None on failure."""
+    lib = await _get_library(url, token)
+    return lib[1] if lib else None
+
+
+async def _get_library(url: str, token: str) -> Optional[Tuple[Set[int], Set[int]]]:
+    """(tmdb ids, monitored tmdb ids) of every movie in Radarr, cached per
+    server; None on failure."""
+    async def fetch() -> Tuple[Set[int], Set[int]]:
         async with httpx.AsyncClient(timeout=10.0, follow_redirects=False) as client:
             response = await client.get(
                 f"{url.rstrip('/')}/api/v3/movie",
                 headers={"X-Api-Key": token}
             )
             response.raise_for_status()
-            return {m["tmdbId"] for m in response.json() if m.get("tmdbId")}
+            movies = [m for m in response.json() if m.get("tmdbId")]
+            return (
+                {m["tmdbId"] for m in movies},
+                {m["tmdbId"] for m in movies if m.get("monitored")},
+            )
 
     return await _library.get(f"{url.rstrip('/')}|{token}", fetch)
 
@@ -87,6 +104,29 @@ async def get_tags(url: str, token: str) -> List[Dict[str, Any]]:
             return response.json()
     except Exception as e:
         logger.error(f"Failed to fetch Radarr tags: {e}")
+        return []
+
+async def get_calendar(url: str, token: str, start: str, end: str) -> List[Dict[str, Any]]:
+    """Fetch Radarr's release calendar (in cinemas / digital / physical) for
+    an ISO-date window, unmonitored movies included so the calendar's
+    Monitored filter has something to narrow."""
+    try:
+        url = url.rstrip("/")
+        async with httpx.AsyncClient(timeout=10.0, follow_redirects=False) as client:
+            response = await client.get(
+                f"{url}/api/v3/calendar",
+                headers={"X-Api-Key": token},
+                params={"start": start, "end": end, "unmonitored": "true"},
+            )
+            response.raise_for_status()
+            rows = response.json()
+        if not isinstance(rows, list):
+            # Not Radarr's calendar (e.g. a proxy or another service answering).
+            logger.warning("Radarr calendar returned %s instead of a list; ignoring it", type(rows).__name__)
+            return []
+        return rows
+    except Exception as e:
+        logger.error(f"Failed to fetch Radarr calendar: {e}")
         return []
 
 async def add_movie(

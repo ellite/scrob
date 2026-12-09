@@ -116,7 +116,8 @@ def test_compute_calendar_counts_failed_provider_calls():
          patch("core.translations.get_user_metadata_language", AsyncMock(return_value=None)), \
          patch("core.tmdb.get_show_light", light), patch("core.tmdb.get_season", season), \
          patch.object(calendar_router, "get_order_keys_for_series", AsyncMock(return_value={})), \
-         patch.object(calendar_router, "_watchlist_key", AsyncMock(return_value=[])):
+         patch.object(calendar_router, "_watchlist_key", AsyncMock(return_value=[])), \
+         patch.object(calendar_router, "_arr_configs", AsyncMock(return_value=(None, None))):
         payload = asyncio.run(calendar_router.compute_calendar(AsyncMock(), 1))
 
     assert payload["failed_fetches"] == 1
@@ -182,7 +183,7 @@ def test_cached_only_request_checks_the_watchlist_key():
     db.execute.return_value = found
     with patch.object(calendar_router, "_watchlist_key", AsyncMock(return_value=[7])) as key, \
          patch.object(calendar_router, "_resolve_watch_status", AsyncMock()), \
-         patch.object(calendar_router, "_apply_sonarr", AsyncMock(side_effect=lambda db, uid, result, *a: result)):
+         patch.object(calendar_router, "_apply_arr", AsyncMock(side_effect=lambda db, uid, result, *a: result)):
         result = asyncio.run(calendar_router.get_calendar(
             cached_only=True, sonarr_only=False, sonarr_monitored=False, days=14,
             db=db, current_user=SimpleNamespace(id=1),
