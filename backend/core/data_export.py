@@ -24,6 +24,7 @@ from datetime import datetime, timezone
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from core.rating_scale import rating_for_export
 from models.base import MediaType
 from models.collection import Collection, CollectionFile
 from models.comments import Comment
@@ -187,7 +188,8 @@ async def build_ratings(db: AsyncSession, user_id: int) -> dict[str, list[dict]]
 
     out: dict[str, list[dict]] = {"movies": [], "shows": [], "seasons": [], "episodes": []}
     for rating, media in rows:
-        base = {"rated_at": _iso(rating.rated_at), "rating": round(rating.rating) if rating.rating is not None else None}
+        # Half points (7.5) are kept so the export restores them; whole ratings stay ints.
+        base = {"rated_at": _iso(rating.rated_at), "rating": rating_for_export(rating.rating) if rating.rating is not None else None}
         if media.media_type == MediaType.movie:
             out["movies"].append({**base, "type": "movie", "movie": _movie_dict(media)})
         elif media.media_type == MediaType.series and rating.season_number is None:

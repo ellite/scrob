@@ -104,6 +104,22 @@ class RatingsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(out["movies"][0]["rating"], 8)
         self.assertEqual(out["movies"][0]["movie"]["ids"]["tmdb"], 100)
 
+    async def test_half_point_rating_survives_export_and_reimport(self) -> None:
+        # #592: the export is a restorable backup, so 7.5 must not come back as 8.
+        from unittest.mock import MagicMock
+        from routers.trakt import _apply_imported_rating
+
+        rating = SimpleNamespace(rated_at=datetime(2026, 1, 1), rating=7.5, season_number=None)
+        db = _FakeSession([[(rating, _movie_media())]])
+
+        out = await data_export.build_ratings(db, user_id=1)
+        entry = json.loads(json.dumps(out["movies"][0]))
+        self.assertEqual(entry["rating"], 7.5)
+
+        target = SimpleNamespace(add=MagicMock())
+        _apply_imported_rating(target, 1, _movie_media(), None, entry, {}, {})
+        self.assertEqual(target.add.call_args.args[0].rating, 7.5)
+
     async def test_show_rating(self) -> None:
         rating = SimpleNamespace(rated_at=datetime(2026, 1, 1), rating=7.0, season_number=None)
         db = _FakeSession([[(rating, _series_media())], []])
