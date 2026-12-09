@@ -2271,6 +2271,51 @@ class JellyfinEventUserFilterTests(unittest.TestCase):
         self.assertEqual(flat["server_user_id"], "abc")
         self.assertEqual(nested["server_user_id"], "def")
 
+    def _emby_stop(self, user_id):
+        # playback.stop in the shape Emby's Webhooks plugin sends: the user is
+        # only named in a top-level "User" object, its Session has no UserId.
+        return {
+            "Event": "playback.stop",
+            "User": {"Name": "bob", "Id": user_id},
+            "Item": {"Type": "Movie", "Id": "1", "Name": "Heat"},
+            "Session": {"Client": "Emby Web", "DeviceName": "tv", "DeviceId": "d", "Id": "s1"},
+            "PlaybackInfo": {"PlayedToCompletion": True},
+        }
+
+    def test_emby_payload_exposes_the_user_object_id(self):
+        from routers.webhooks import parse_jellyfin_payload
+        data = parse_jellyfin_payload(self._emby_stop("bbbbbbbb111122223333444444444444"))
+        self.assertEqual(data["server_user_id"], "bbbbbbbb111122223333444444444444")
+        self.assertEqual(data["username"], "bob")
+        # A flat payload naming the user only in a "User" object works the same.
+        flat = parse_jellyfin_payload({"NotificationType": "PlaybackStop", "ItemType": "Movie",
+                                       "User": {"Name": "bob", "Id": "u-1"}})
+        self.assertEqual(flat["server_user_id"], "u-1")
+        self.assertEqual(flat["username"], "bob")
+
+    def test_user_object_is_only_a_fallback(self):
+        from routers.webhooks import parse_jellyfin_payload
+        flat = parse_jellyfin_payload({"NotificationType": "PlaybackStop", "ItemType": "Movie", "UserId": "jf-1",
+                                       "NotificationUsername": "alice", "User": {"Name": "bob", "Id": "u-1"}})
+        self.assertEqual(flat["server_user_id"], "jf-1")
+        self.assertEqual(flat["username"], "alice")
+        nested = parse_jellyfin_payload({
+            "NotificationType": "PlaybackStop",
+            "Item": {"Type": "Movie", "Id": "1"},
+            "Session": {"UserId": "jf-2", "UserName": "carol"},
+            "User": {"Name": "bob", "Id": "u-1"},
+        })
+        self.assertEqual(nested["server_user_id"], "jf-2")
+        self.assertEqual(nested["username"], "carol")
+
+    def test_emby_play_of_another_user_is_detected(self):
+        from routers.webhooks import _jellyfin_event_for_other_user, parse_jellyfin_payload
+        conn = SimpleNamespace(server_user_id="aaaaaaaa-1111-2222-3333-444444444444")
+        other = parse_jellyfin_payload(self._emby_stop("bbbbbbbb111122223333444444444444"))
+        own = parse_jellyfin_payload(self._emby_stop("AAAAAAAA111122223333444444444444"))
+        self.assertTrue(_jellyfin_event_for_other_user(other, conn))
+        self.assertFalse(_jellyfin_event_for_other_user(own, conn))
+
     def test_other_user_is_detected_ignoring_dashes_and_case(self):
         from routers.webhooks import _jellyfin_event_for_other_user
         conn = SimpleNamespace(server_user_id="AAAAAAAA-1111-2222-3333-444444444444")
