@@ -4,6 +4,9 @@ import MediaRow from "../components/MediaRow.astro";
 import MediaCard from "../components/MediaCard.astro";
 import EpisodeCard from "../components/EpisodeCard.astro";
 import ContinueWatchingCard from "../components/ContinueWatchingCard.astro";
+import { spoiler } from "../lib/spoilers";
+import CardActionBar from "../components/CardActionBar.astro";
+import { resolveHomeSections, type HomeSectionKey } from "../lib/homeSections";
 import { api, type ContinueWatchingItem, type MediaItem, tmdbImageUrl } from "../lib/api";
 import { formatEpisodesLeft } from "../lib/media-format";
 import { episodeHref } from "../lib/episodeHref";
@@ -27,17 +30,27 @@ if (token) {
   hasTmdbKey = status.enable_logged_out_navigation;
 }
 
+// #114: the user's section order and visibility (null = default layout).
+// The reorderable sections sit in one flex column and take their place from
+// CSS `order`; a hidden one is neither rendered nor fetched.
+const homeSections = resolveHomeSections(settings?.home_sections);
+const shown = (key: HomeSectionKey) => homeSections.find((s) => s.key === key)?.visible !== false;
+const orderStyle = (key: HomeSectionKey) => `order: ${homeSections.findIndex((s) => s.key === key)}`;
+// The Next Up hero is pulled up under the header only when it leads the page.
+const nextUpLeads = homeSections.find((s) => s.visible)?.key === "next_up";
+
 let recentMovies: { results: MediaItem[] } = { results: [] };
 let recentShows: { results: MediaItem[] } = { results: [] };
 let continueWatching: ContinueWatchingItem[] = [];
 let nextUp: MediaItem[] = [];
 
 if (token) {
+  const skip = <T,>(value: T) => Promise.resolve(value);
   const results = await Promise.allSettled([
-    api.media.recentlyAdded("movie", token),
-    api.media.recentlyAdded("episode", token),
-    api.history.continueWatching(token),
-    api.history.nextUp(token, 10),
+    shown("recently_added_movies") ? api.media.recentlyAdded("movie", token) : skip({ results: [] as MediaItem[] }),
+    shown("recently_added_episodes") ? api.media.recentlyAdded("episode", token) : skip({ results: [] as MediaItem[] }),
+    shown("continue_watching") ? api.history.continueWatching(token) : skip({ continue_watching: [] as ContinueWatchingItem[] }),
+    shown("next_up") ? api.history.nextUp(token, 10) : skip({ next_up: [] as MediaItem[] }),
   ]);
 
   if (results[0].status === "fulfilled") recentMovies = results[0].value;
@@ -170,8 +183,9 @@ const discoverBackdropUrl = discoverPick?.backdrop_path
     );
   })()}
 
+  <div class="flex flex-col">
   {nextUp.length > 0 && settings?.minimalist_next_up && (
-    <section class="mb-16">
+    <section class="mb-16" style={orderStyle("next_up")}>
       <div class="flex items-center justify-between mb-8">
         <h2 class="section-headline">{m.section_next_up()}</h2>
         <a href="/next-up" class="text-sm font-bold uppercase tracking-widest text-zinc-500 hover:text-blue-400 transition-all flex items-center gap-2 group/all">
@@ -196,7 +210,7 @@ const discoverBackdropUrl = discoverPick?.backdrop_path
     const rawBackdrop = hero.backdrop_path || hero.show_backdrop_path;
     const heroBackdrop = tmdbImageUrl(rawBackdrop, "w1280");
     return (
-      <section class="relative md:-mt-8 mb-16">
+      <section class={`relative mb-16 ${nextUpLeads ? "md:-mt-8" : ""}`} style={orderStyle("next_up")}>
         <div class="absolute top-0 left-1/2 -translate-x-1/2 w-screen overflow-hidden pointer-events-none" style="height: 100%;">
           {heroBackdrop ? (
             <img
@@ -222,7 +236,7 @@ const discoverBackdropUrl = discoverPick?.backdrop_path
             </a>
           </div>
 
-          <div class="flex-1 flex items-end pb-6 sm:pb-8">
+          <div class="flex-1 flex flex-col justify-end pb-6 sm:pb-8">
             <a href={heroHref} class="block max-w-2xl group">
               {episodeLabel && (
                 <span class="inline-block text-xs font-bold uppercase tracking-widest text-blue-400 bg-blue-500/10 border border-blue-500/20 px-3 py-1 rounded-full mb-3">
@@ -233,7 +247,7 @@ const discoverBackdropUrl = discoverPick?.backdrop_path
                 {hero.show_title ?? hero.title}
               </h3>
               {hero.show_title && (
-                <p class="text-sm sm:text-base text-zinc-300 font-medium truncate">{hero.title}</p>
+                <p class="text-sm sm:text-base text-zinc-300 font-medium truncate" data-spoiler={spoiler(false, "title")}>{hero.title}</p>
               )}
               {formatEpisodesLeft(hero.episodes_left, hero.remaining_runtime) && (
                 <p class="text-xs sm:text-sm text-zinc-400 font-medium mt-1.5 drop-shadow">
@@ -241,6 +255,29 @@ const discoverBackdropUrl = discoverPick?.backdrop_path
                 </p>
               )}
             </a>
+            {/* #248: the same quick actions the Next Up cards have, handled by
+                Base.astro's [data-card] click delegation. */}
+            <div
+              class="mt-4 w-56 rounded-xl overflow-hidden border border-white/10 shadow-lg"
+              data-card
+              data-tmdb-id={hero.tmdb_id != null ? String(hero.tmdb_id) : ""}
+              data-media-id={hero.id != null ? String(hero.id) : ""}
+              data-media-type={hero.type}
+              data-show-tmdb-id={hero.show_tmdb_id ? String(hero.show_tmdb_id) : ""}
+              data-show-tvdb-id={hero.show_tvdb_id ? String(hero.show_tvdb_id) : ""}
+              data-season={hero.season_number != null ? String(hero.season_number) : ""}
+              data-episode-number={hero.episode_number != null ? String(hero.episode_number) : ""}
+              data-air-date={hero.release_date ?? ""}
+            >
+              <CardActionBar
+                watched={hero.watched ?? false}
+                inLists={hero.in_lists ?? []}
+                inLibrary={hero.in_library ?? false}
+                collectionPct={hero.collection_pct ?? (hero.in_library ? 100 : 0)}
+                watchPct={hero.watched ? 100 : 0}
+                isSeries={hero.type === "series"}
+              />
+            </div>
           </div>
         </div>
 
@@ -254,7 +291,7 @@ const discoverBackdropUrl = discoverPick?.backdrop_path
   })()}
 
   {continueWatching.length > 0 && (
-    <section id="continue-watching-section" class="mb-16">
+    <section id="continue-watching-section" class="mb-16" style={orderStyle("continue_watching")}>
       <div class="flex items-center justify-between mb-8">
         <h2 class="section-headline">{m.section_continue_watching()}</h2>
         <a href="/continue-watching" class="text-sm font-bold uppercase tracking-widest text-zinc-500 hover:text-blue-400 transition-all flex items-center gap-2 group/all">
@@ -270,7 +307,7 @@ const discoverBackdropUrl = discoverPick?.backdrop_path
   )}
 
   {recentMovies.results?.length > 0 && (
-    <section class="mb-16">
+    <section class="mb-16" style={orderStyle("recently_added_movies")}>
       <div class="flex items-center justify-between mb-8">
         <h2 class="section-headline">{m.section_recently_added_movies()}</h2>
         <a href="/collection/movies?sort=created_at" class="text-sm font-bold uppercase tracking-widest text-zinc-500 hover:text-blue-400 transition-all flex items-center gap-2 group/all">
@@ -286,7 +323,7 @@ const discoverBackdropUrl = discoverPick?.backdrop_path
   )}
 
   {recentShows.results?.length > 0 && (
-    <section class="mb-16">
+    <section class="mb-16" style={orderStyle("recently_added_episodes")}>
       <div class="flex items-center justify-between mb-8">
         <h2 class="section-headline">{m.section_recently_added_episodes()}</h2>
         <a href="/collection/shows?sort=created_at" class="text-sm font-bold uppercase tracking-widest text-zinc-500 hover:text-blue-400 transition-all flex items-center gap-2 group/all">
@@ -301,8 +338,8 @@ const discoverBackdropUrl = discoverPick?.backdrop_path
     </section>
   )}
 
-  {hasTmdbKey && (
-    <section class="relative mb-16 rounded-3xl overflow-hidden h-48 sm:h-56 flex items-center">
+  {hasTmdbKey && shown("discover") && (
+    <section class="relative mb-16 rounded-3xl overflow-hidden h-48 sm:h-56 flex items-center" style={orderStyle("discover")}>
       <img src={discoverBackdropUrl} alt="" class="absolute inset-0 w-full h-full object-cover" loading="lazy" decoding="async" />
       <div class="absolute inset-0 bg-gradient-to-r from-zinc-950/90 via-zinc-950/60 to-zinc-950/20"></div>
       <div class="absolute inset-0 bg-gradient-to-t from-zinc-950/60 via-transparent to-transparent"></div>
@@ -325,7 +362,7 @@ const discoverBackdropUrl = discoverPick?.backdrop_path
   {hasTmdbKey && (
     <>
       <!-- Trending Movies -->
-      <section class="mb-16" id="section-trending-movies">
+      {shown("trending_movies") && <section class="mb-16" id="section-trending-movies" style={orderStyle("trending_movies")}>
         <div class="flex items-center justify-between mb-8">
           <h2 class="section-headline">{m.section_trending_movies()}</h2>
           <a href="/trending/movies" class="text-sm font-bold uppercase tracking-widest text-zinc-500 hover:text-blue-400 transition-all flex items-center gap-2 group/all">
@@ -343,11 +380,11 @@ const discoverBackdropUrl = discoverPick?.backdrop_path
             </div>
           ))}
         </div>
-      </section>
+      </section>}
 
       <!-- Trending Shows (logged in only - anon visitors see this as the hero above instead) -->
-      {user && (
-        <section class="mb-16" id="section-trending-shows">
+      {user && shown("trending_shows") && (
+        <section class="mb-16" id="section-trending-shows" style={orderStyle("trending_shows")}>
           <div class="flex items-center justify-between mb-8">
             <h2 class="section-headline">{m.section_trending_shows()}</h2>
             <a href="/trending/shows" class="text-sm font-bold uppercase tracking-widest text-zinc-500 hover:text-blue-400 transition-all flex items-center gap-2 group/all">
@@ -369,7 +406,7 @@ const discoverBackdropUrl = discoverPick?.backdrop_path
       )}
 
       <!-- Airing Today -->
-      <section class="mb-16" id="section-airing-today">
+      {shown("airing_today") && <section class="mb-16" id="section-airing-today" style={orderStyle("airing_today")}>
         <div class="flex items-center justify-between mb-8">
           <h2 class="section-headline">{m.section_airing_today()}</h2>
           <a href="/airing-today" class="text-sm font-bold uppercase tracking-widest text-zinc-500 hover:text-blue-400 transition-all flex items-center gap-2 group/all">
@@ -383,10 +420,11 @@ const discoverBackdropUrl = discoverPick?.backdrop_path
             </div>
           ))}
         </div>
-      </section>
+      </section>}
 
     </>
   )}
+  </div>
 </Base>
 
 <script>
@@ -455,7 +493,7 @@ const discoverBackdropUrl = discoverPick?.backdrop_path
                   : `<div class="w-full h-full flex flex-col items-center justify-center text-zinc-600 bg-zinc-900 p-4 text-center"><svg xmlns="http://www.w3.org/2000/svg" width="30%" height="30%" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M7 3v18M17 3v18M3 7.5h4M3 16.5h4M17 7.5h4M17 16.5h4M3 12h18"/></svg><span class="text-xs font-bold uppercase tracking-widest mt-2">${esc(item.title)}</span></div>`
                 }
                 <div class="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300"></div>
-                ${rating ? `<div class="absolute top-2 left-2 bg-black/80 backdrop-blur-md text-yellow-400 text-[10px] font-black px-2 py-0.5 rounded-full shadow-lg border border-zinc-800 flex items-center gap-1"><span class="text-xs leading-none">★</span> ${esc(rating)}</div>` : ''}
+                <div data-ext-kind="${isSeries ? 'show' : 'movie'}" data-ext-id="${esc(String(item.tmdb_id ?? ''))}" class="ext-rate ${rating ? '' : 'hidden '}absolute top-2 left-2 bg-black/80 backdrop-blur-md text-yellow-400 text-[10px] font-black px-2 py-0.5 rounded-full shadow-lg border border-zinc-800 flex items-center gap-1">${rating ? `<span class="text-xs leading-none">★</span> ${esc(rating)}` : ''}</div>
               </div>
             </a>
             ${hasUser ? `<div class="grid grid-cols-3 flex-shrink-0">

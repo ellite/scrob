@@ -1,0 +1,10 @@
+---
+// #321: your plays of the movies, shows and seasons on one list.
+import HistoryView from "../../../components/HistoryView.astro";
+
+Astro.response.headers.set("Cache-Control", "no-store");
+const { id } = Astro.params;
+if (!id || !/^\d+$/.test(id)) return Astro.redirect("/404");
+---
+
+<HistoryView basePath={`/list/${id}/history`} scope={{ list_id: Number(id) }} backHref={`/list/${id}`} />
