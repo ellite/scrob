@@ -48,11 +48,21 @@ async def _auto_sync_scheduler():
     from routers.simkl import run_simkl_sync, _run_simkl_push
     from routers.wetrakr import run_wetrakr_sync, _run_wetrakr_push
     from routers.mdblist import run_mdblist_sync, run_mdblist_push
+    from routers.bingebase import run_bingebase_push
 
     # Trakt/Simkl/MDBList are single, user-level cloud connections (no
     # MediaServerConnection row, no connection_id) — same due-date logic as
     # the media-connection loop below, just keyed by user_id + source alone.
     cloud_sync_config = [
+        {
+            "source": CollectionSource.bingebase,
+            "connected_field": "bingebase_webhook_url",
+            "auto_sync_field": None,
+            "auto_push_field": "bingebase_auto_push_interval",
+            "push_flags": ("bingebase_push_watched",),
+            "pull_runner": None,  # Bingebase accepts webhooks, no pull API.
+            "push_runner": run_bingebase_push,
+        },
         {
             "source": CollectionSource.trakt,
             "connected_field": "trakt_access_token",
@@ -239,7 +249,7 @@ async def _auto_sync_scheduler():
                         or_(
                             *[
                                 getattr(UserSettings, cfg["auto_sync_field"]).isnot(None)
-                                for cfg in cloud_sync_config
+                                for cfg in cloud_sync_config if cfg["auto_sync_field"] is not None
                             ],
                             *[
                                 getattr(UserSettings, cfg["auto_push_field"]).isnot(None)
@@ -253,7 +263,7 @@ async def _auto_sync_scheduler():
                 for settings_row in cloud_settings_rows:
                     for cfg in cloud_sync_config:
                         source = cfg["source"]
-                        auto_sync = getattr(settings_row, cfg["auto_sync_field"])
+                        auto_sync = getattr(settings_row, cfg["auto_sync_field"]) if cfg["auto_sync_field"] else None
                         auto_push = getattr(settings_row, cfg["auto_push_field"])
                         if auto_sync is None and auto_push is None:
                             continue
@@ -273,7 +283,7 @@ async def _auto_sync_scheduler():
                             continue
 
                         schedules: list[tuple[str, float, object]] = []
-                        if auto_sync is not None:
+                        if auto_sync is not None and cfg["pull_runner"] is not None:
                             schedules.append(("pull", auto_sync, cfg["pull_runner"]))
                         if auto_push is not None and any(
                             getattr(settings_row, flag) for flag in cfg["push_flags"]
