@@ -280,16 +280,23 @@ class UserSettings(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+# app_key: anon key of a self-hosted Nuvio / ARVIO backend (#414). When it is
+# empty, connection_id lets a sign-in or test for an existing connection use
+# the key stored on that connection instead.
 class NuvioLoginRequest(BaseModel):
     email: EmailStr
     password: str
     url: str = "https://api.nuvio.tv"
+    app_key: Optional[str] = None
+    connection_id: Optional[int] = None
 
 
 class NuvioConnectionTestRequest(BaseModel):
     url: str
     token: str
     profile_id: int
+    app_key: Optional[str] = None
+    connection_id: Optional[int] = None
 
 
 class ArvioLoginRequest(BaseModel):
@@ -297,6 +304,7 @@ class ArvioLoginRequest(BaseModel):
     password: str
     url: str = "https://auth.arvio.tv/.netlify/functions"
     app_key: Optional[str] = None
+    connection_id: Optional[int] = None
 
 
 class ArvioConnectionTestRequest(BaseModel):
@@ -304,6 +312,7 @@ class ArvioConnectionTestRequest(BaseModel):
     token: str
     profile_id: str
     app_key: Optional[str] = None
+    connection_id: Optional[int] = None
 
 
 class ApiKeyTestRequest(BaseModel):
@@ -362,6 +371,8 @@ class MediaServerConnectionBase(BaseModel):
 class MediaServerConnectionCreate(MediaServerConnectionBase):
     # Account-level token from "Login with Plex"; never echoed back in responses.
     plex_auth_token: Optional[str] = None
+    # Nuvio / ARVIO self-hosted anon key; never echoed back either (has_app_key).
+    app_key: Optional[str] = None
 
 
 class MediaServerConnectionUpdate(BaseModel):
@@ -388,6 +399,8 @@ class MediaServerConnectionUpdate(BaseModel):
     plex_sync_watchlist: Optional[bool] = None
     scrobble_percent: Optional[int] = Field(default=None, ge=1, le=100)
     plex_push_watchlist: Optional[bool] = None
+    # Nuvio / ARVIO only: a new key replaces the stored one, "" or null clears it.
+    app_key: Optional[str] = None
 
 
 class MediaServerConnectionResponse(MediaServerConnectionBase):
@@ -395,6 +408,7 @@ class MediaServerConnectionResponse(MediaServerConnectionBase):
     user_id: int
     created_at: datetime
     scrobble_percent: int = 90
+    has_app_key: bool = False
 
     @field_validator("ignore_unmatched", mode="before")
     @classmethod

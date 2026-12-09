@@ -689,7 +689,9 @@ class NuvioCollectionFanoutTests(unittest.IsolatedAsyncioTestCase):
                 return httpx.Response(500, json={"message": "internal error"})
             return httpx.Response(404, json={"message": "unexpected request"})
 
-        conn = SimpleNamespace(id=77, url="https://api.nuvio.tv", token="old-refresh", server_user_id="2")
+        conn = SimpleNamespace(
+            id=77, url="https://api.nuvio.tv", token="old-refresh", server_user_id="2", app_key=None
+        )
         db = SimpleNamespace(commit=AsyncMock(), refresh=AsyncMock())
 
         transport = httpx.MockTransport(handler)
@@ -1132,6 +1134,7 @@ class NuvioFullPushTests(unittest.IsolatedAsyncioTestCase):
             url="https://api.nuvio.tv",
             token="old-refresh",
             server_user_id="1",
+            app_key=None,
             push_collection=True,
             push_watched=False,
             push_playback=False,

@@ -82,6 +82,35 @@ def _nuvio_profile_name(profiles: list[dict], profile_id: int) -> str:
     return f"Profile {profile_id}"
 
 
+def _normalize_app_key(value: str | None) -> str | None:
+    """Blank means "no custom key": fall back to the env var / official key."""
+    value = (value or "").strip()
+    return value or None
+
+
+async def _request_app_key(
+    db: AsyncSession,
+    user_id: int,
+    conn_type: str,
+    app_key: str | None,
+    connection_id: int | None,
+) -> str | None:
+    """Key for a sign-in or test request (#414): the one typed in, else the one
+    stored on the user's existing connection, so re-authenticating a
+    self-hosted connection doesn't silently fall back to the official key."""
+    key = _normalize_app_key(app_key)
+    if key or connection_id is None:
+        return key
+    result = await db.execute(
+        select(MediaServerConnection.app_key).where(
+            MediaServerConnection.id == connection_id,
+            MediaServerConnection.user_id == user_id,
+            MediaServerConnection.type == conn_type,
+        )
+    )
+    return result.scalar_one_or_none()
+
+
 
 
 async def _registration_allowed(db: AsyncSession) -> bool:
@@ -649,6 +678,7 @@ async def create_connection(
     connection_token = body.token
     server_user_id = body.server_user_id
     server_username = body.server_username
+    app_key = _normalize_app_key(body.app_key) if body.type in ("nuvio", "arvio") else None
     if body.type == "stremio":
         from core import stremio
 
@@ -677,7 +707,9 @@ async def create_connection(
 
         profile_id = _parse_nuvio_profile_id(server_user_id)
         try:
-            session, profiles = await nuvio.validate_connection(validated_url, connection_token, profile_id)
+            session, profiles = await nuvio.validate_connection(
+                validated_url, connection_token, profile_id, api_key=app_key
+            )
         except nuvio.NuvioAPIError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
         connection_token = session.refresh_token
@@ -690,7 +722,9 @@ async def create_connection(
         if not profile_id:
             raise HTTPException(status_code=400, detail="ARVIO profile ID is required")
         try:
-            session, profiles = await arvio.validate_connection(validated_url, connection_token, profile_id)
+            session, profiles = await arvio.validate_connection(
+                validated_url, connection_token, profile_id, api_key=app_key
+            )
         except arvio.ArvioAPIError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
         connection_token = session.refresh_token
@@ -727,6 +761,7 @@ async def create_connection(
         plex_auth_token=plex_auth_token,
         plex_account_id=plex_account_id,
         plex_machine_identifier=plex_machine_identifier,
+        app_key=app_key,
         sync_collection=body.sync_collection,
         sync_watched=body.sync_watched,
         sync_ratings=body.sync_ratings if not cloud_media_provider else False,
@@ -764,6 +799,11 @@ async def update_connection(
         raise HTTPException(status_code=404, detail="Connection not found")
 
     update_data = body.model_dump(exclude_unset=True)
+    if "app_key" in update_data:
+        if conn.type in ("nuvio", "arvio"):
+            update_data["app_key"] = _normalize_app_key(update_data["app_key"])
+        else:
+            update_data.pop("app_key")
     if conn.type == "stremio":
         from core import stremio
 
@@ -814,7 +854,11 @@ async def update_connection(
                     await db.refresh(conn)
                     candidate_token = update_data.get("token", conn.token)
                     session, profiles = await nuvio.validate_connection(
-                        candidate_url, candidate_token, profile_id, on_refresh=_persist_refresh
+                        candidate_url,
+                        candidate_token,
+                        profile_id,
+                        on_refresh=_persist_refresh,
+                        api_key=update_data.get("app_key", conn.app_key),
                     )
             except nuvio.NuvioAPIError as exc:
                 raise HTTPException(status_code=400, detail=str(exc))
@@ -1323,13 +1367,15 @@ async def poll_stremio_link(
 @router.post("/nuvio-login")
 async def login_nuvio(
     body: schemas.NuvioLoginRequest,
+    db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     from core import nuvio
 
     url = await validate_service_url(body.url, "Nuvio URL")
+    app_key = await _request_app_key(db, current_user.id, "nuvio", body.app_key, body.connection_id)
     try:
-        session, profiles = await nuvio.authenticate(url, body.email, body.password)
+        session, profiles = await nuvio.authenticate(url, body.email, body.password, api_key=app_key)
     except nuvio.NuvioAPIError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     return {
@@ -1342,14 +1388,16 @@ async def login_nuvio(
 @router.post("/test-nuvio")
 async def test_nuvio(
     body: schemas.NuvioConnectionTestRequest,
+    db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     from core import nuvio
 
     url = await validate_service_url(body.url, "Nuvio URL")
     profile_id = _parse_nuvio_profile_id(str(body.profile_id))
+    app_key = await _request_app_key(db, current_user.id, "nuvio", body.app_key, body.connection_id)
     try:
-        session, profiles = await nuvio.validate_connection(url, body.token, profile_id)
+        session, profiles = await nuvio.validate_connection(url, body.token, profile_id, api_key=app_key)
     except nuvio.NuvioAPIError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     return {
@@ -1363,13 +1411,15 @@ async def test_nuvio(
 @router.post("/arvio-login")
 async def login_arvio(
     body: schemas.ArvioLoginRequest,
+    db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     from core import arvio
 
     url = await validate_service_url(body.url, "ARVIO URL")
+    app_key = await _request_app_key(db, current_user.id, "arvio", body.app_key, body.connection_id)
     try:
-        session, profiles = await arvio.authenticate(url, body.email, body.password, api_key=body.app_key)
+        session, profiles = await arvio.authenticate(url, body.email, body.password, api_key=app_key)
     except arvio.ArvioAPIError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     return {
@@ -1382,13 +1432,15 @@ async def login_arvio(
 @router.post("/test-arvio")
 async def test_arvio(
     body: schemas.ArvioConnectionTestRequest,
+    db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     from core import arvio
 
     url = await validate_service_url(body.url, "ARVIO URL")
+    app_key = await _request_app_key(db, current_user.id, "arvio", body.app_key, body.connection_id)
     try:
-        session, profiles = await arvio.validate_connection(url, body.token, body.profile_id, api_key=body.app_key)
+        session, profiles = await arvio.validate_connection(url, body.token, body.profile_id, api_key=app_key)
     except arvio.ArvioAPIError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     return {
@@ -1514,7 +1566,9 @@ async def get_connection_status(
                 # re-read it now that the lock is held.
                 async with nuvio.connection_lock(conn.id):
                     await db.refresh(conn)
-                    session, profiles = await nuvio.validate_connection(conn.url, conn.token, profile_id)
+                    session, profiles = await nuvio.validate_connection(
+                        conn.url, conn.token, profile_id, api_key=conn.app_key
+                    )
                     conn.token = session.refresh_token
                 conn.server_username = _nuvio_profile_name(profiles, profile_id)
                 connected = True
@@ -1525,7 +1579,9 @@ async def get_connection_status(
                 # lock before redeeming its token.
                 async with arvio.connection_lock(conn.id):
                     await db.refresh(conn)
-                    session, profiles = await arvio.validate_connection(conn.url, conn.token, profile_id)
+                    session, profiles = await arvio.validate_connection(
+                        conn.url, conn.token, profile_id, api_key=conn.app_key
+                    )
                     conn.token = session.refresh_token
                 if profile_id is None and profiles:
                     conn.server_user_id = profiles[0]["id"]

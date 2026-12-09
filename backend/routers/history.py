@@ -303,11 +303,21 @@ async def _push_watch_state(
                     await db.refresh(conn)
                     if watched and nuvio_items:
                         await nuvio_client.push_watched_items(
-                            conn.url, conn.token, profile_id, nuvio_items, on_refresh=_persist_refresh
+                            conn.url,
+                            conn.token,
+                            profile_id,
+                            nuvio_items,
+                            on_refresh=_persist_refresh,
+                            api_key=conn.app_key,
                         )
                     elif not watched and nuvio_keys:
                         await nuvio_client.delete_watched_items(
-                            conn.url, conn.token, profile_id, nuvio_keys, on_refresh=_persist_refresh
+                            conn.url,
+                            conn.token,
+                            profile_id,
+                            nuvio_keys,
+                            on_refresh=_persist_refresh,
+                            api_key=conn.app_key,
                         )
                     else:
                         continue
