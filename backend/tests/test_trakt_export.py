@@ -141,6 +141,27 @@ class ParseTraktExportTests(unittest.TestCase):
         self.assertEqual(len(data.list_items["top-10"]), 1)
         self.assertEqual([i["movie"]["ids"]["tmdb"] for i in data.list_items["top"]], [2, 3])
 
+    def test_concatenates_paginated_list_items_in_numeric_order(self) -> None:
+        # Page 10 must follow page 2 (numeric, not name order).
+        content = _make_zip({
+            "watched-history-1.json": [_MOVIE_PLAY],
+            "lists-lists.json": [{"name": "Good", "ids": {"trakt": 24571523, "slug": "good"}}],
+            "lists-list-24571523-good-2.json": [{"type": "movie", "movie": {"ids": {"tmdb": 2}}}],
+            "lists-list-24571523-good-10.json": [{"type": "movie", "movie": {"ids": {"tmdb": 10}}}],
+            "lists-list-24571523-good-1.json": [{"type": "movie", "movie": {"ids": {"tmdb": 1}}}],
+        })
+        data = parse_trakt_export(content)
+        self.assertEqual([i["movie"]["ids"]["tmdb"] for i in data.list_items["good"]], [1, 2, 10])
+
+    def test_loads_paginated_watchlist_files(self) -> None:
+        content = _make_zip({
+            "watched-history-1.json": [_MOVIE_PLAY],
+            "lists-watchlist-2.json": [{"type": "movie", "movie": {"ids": {"tmdb": 2}}}],
+            "lists-watchlist-1.json": [{"type": "movie", "movie": {"ids": {"tmdb": 1}}}],
+        })
+        data = parse_trakt_export(content)
+        self.assertEqual([i["movie"]["ids"]["tmdb"] for i in data.watchlist], [1, 2])
+
     def test_rejects_bad_zip(self) -> None:
         with self.assertRaises(ValueError):
             parse_trakt_export(b"not a zip file")
