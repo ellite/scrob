@@ -1102,6 +1102,9 @@ class _FastPathScalars:
     def first(self):
         return self._item
 
+    def all(self):
+        return [] if self._item is None else [self._item]
+
 
 class _FastPathResult:
     def __init__(self, item):
@@ -2154,7 +2157,7 @@ class FindOrCreateMediaKodiShowIdTests(IsolatedAsyncioTestCase):
         right = SimpleNamespace(id=50001, media_type=MediaType.episode, show_id=1,
                                 season_number=3, episode_number=6)
         show = SimpleNamespace(id=1, tmdb_id=214546)
-        db = _QueuedResultDB([SimpleNamespace(tmdb_id=214546), wrong, right])
+        db = _QueuedResultDB([SimpleNamespace(id=1, tmdb_id=214546), wrong, right])
 
         with patch("routers.webhooks._find_or_create_show", AsyncMock(return_value=show)):
             result = await find_or_create_media_kodi(self._episode_data(), db)
@@ -2165,7 +2168,7 @@ class FindOrCreateMediaKodiShowIdTests(IsolatedAsyncioTestCase):
         episode = SimpleNamespace(id=50001, media_type=MediaType.episode, show_id=1,
                                   season_number=3, episode_number=6)
         show = SimpleNamespace(id=1, tmdb_id=999)
-        db = _QueuedResultDB([SimpleNamespace(tmdb_id=999), episode])
+        db = _QueuedResultDB([SimpleNamespace(id=1, tmdb_id=999), episode])
 
         with patch("routers.webhooks._find_or_create_show", AsyncMock(return_value=show)):
             result = await find_or_create_media_kodi(self._episode_data(), db)
@@ -2193,7 +2196,7 @@ class FindOrCreateMediaKodiShowIdTests(IsolatedAsyncioTestCase):
         show = SimpleNamespace(id=1, tmdb_id=214546)
         created = SimpleNamespace(id=60001, media_type=MediaType.episode, show_id=1,
                                   season_number=3, episode_number=6)
-        db = _QueuedResultDB([SimpleNamespace(tmdb_id=214546), None, None])
+        db = _QueuedResultDB([SimpleNamespace(id=1, tmdb_id=214546), None, None])
 
         with patch("routers.webhooks._find_or_create_show", AsyncMock(return_value=show)),              patch("routers.webhooks._resolve_tvdb_fallback", AsyncMock(return_value=(None, None, None))),              patch("routers.webhooks.enrich_media_safely", AsyncMock(return_value=created)),              patch("routers.webhooks.create_media_safely",
                    AsyncMock(return_value=(created, True))) as create_mock:

@@ -3493,6 +3493,33 @@ def parse_kodi_payload(payload: dict) -> dict | None:
     }
 
 
+def _prefer_owned(candidate_ids: list[int], owned_ids: set[int]) -> int | None:
+    """From same-title candidates in rank order, the first one the user owns,
+    else simply the first (#597)."""
+    for candidate in candidate_ids:
+        if candidate in owned_ids:
+            return candidate
+    return candidate_ids[0] if candidate_ids else None
+
+
+async def _users_owned_show_ids(db: AsyncSession, user_id: int | None, show_ids: list[int]) -> set[int]:
+    """Which of these shows the user has collected or watched an episode of."""
+    if user_id is None or not show_ids:
+        return set()
+    collected = (
+        select(Media.show_id)
+        .join(Collection, Collection.media_id == Media.id)
+        .where(Collection.user_id == user_id, Media.show_id.in_(show_ids))
+    )
+    watched = (
+        select(Media.show_id)
+        .join(WatchEvent, WatchEvent.media_id == Media.id)
+        .where(WatchEvent.user_id == user_id, Media.show_id.in_(show_ids))
+    )
+    result = await db.execute(collected.union(watched))
+    return {row[0] for row in result.all()}
+
+
 def _kodi_episode_matches(media: Media, data: dict, show: Show | None) -> bool:
     """Is a tmdb_id hit really the episode Kodi is playing?"""
     if show is not None and media.show_id is not None and media.show_id != show.id:
@@ -3527,15 +3554,29 @@ async def find_or_create_media_kodi(
                 pass
 
         if not series_tmdb_id and data.get("series_name"):
-            local = await db.execute(select(Show).where(Show.title.ilike(data["series_name"])))
-            local_show = local.scalars().first()
-            if local_show:
-                series_tmdb_id = local_show.tmdb_id
+            local = await db.execute(select(Show).where(Show.title.ilike(data["series_name"])).order_by(Show.id))
+            local_shows = local.scalars().all()
+            if local_shows:
+                # Same-titled shows (an anime and its live-action remake) are
+                # told apart by which one the user actually has (#597).
+                owned = await _users_owned_show_ids(db, user_id, [sh.id for sh in local_shows])
+                chosen_id = _prefer_owned([sh.id for sh in local_shows], owned)
+                series_tmdb_id = next(sh.tmdb_id for sh in local_shows if sh.id == chosen_id)
             else:
                 try:
                     res = await tmdb.search_shows(data["series_name"], api_key=api_key)
-                    if res.get("results"):
-                        series_tmdb_id = res["results"][0]["id"]
+                    results = res.get("results") or []
+                    if results:
+                        # A title-only search is a guess: when one of the hits
+                        # is a show the user already owns, that is the one
+                        # (#597). The title may differ from Kodi's ("Isekai
+                        # Izakaya" vs its full TMDB name), so ids decide.
+                        hit_ids = [r["id"] for r in results]
+                        owned_rows = await db.execute(select(Show.id, Show.tmdb_id).where(Show.tmdb_id.in_(hit_ids)))
+                        by_tmdb = {tmdb_id: show_id for show_id, tmdb_id in owned_rows.all()}
+                        owned_show_ids = await _users_owned_show_ids(db, user_id, list(by_tmdb.values()))
+                        owned_tmdb = {t for t, sid in by_tmdb.items() if sid in owned_show_ids}
+                        series_tmdb_id = _prefer_owned(hit_ids, owned_tmdb)
                 except Exception:
                     pass
 
