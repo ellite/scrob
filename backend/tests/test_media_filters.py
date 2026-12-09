@@ -224,3 +224,13 @@ class PaginateMatchesTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_dropped_filter_keeps_or_hides_dropped_titles():
+    # #532: dropped titles can be filtered out of Explore (or shown alone).
+    items = [{"tmdb_id": 1, "dropped": True}, {"tmdb_id": 2, "dropped": False}, {"tmdb_id": 3}]
+    out = _apply_local_filters(items, [], [], [], dropped=["out"])
+    assert [i["tmdb_id"] for i in out] == [2, 3]
+    only = _apply_local_filters(items, [], [], [], dropped=["in"])
+    assert [i["tmdb_id"] for i in only] == [1]
+    assert _apply_local_filters(items, [], [], []) == items

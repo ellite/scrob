@@ -220,7 +220,8 @@ class SecretCategoryTests(unittest.IsolatedAsyncioTestCase):
         conn = SimpleNamespace(type="plex", name="Plex", url="http://x", token="plex-token",
                                 server_user_id=None, server_username="me",
                                 sync_collection=True, sync_watched=True, sync_ratings=True, sync_playback=True,
-                                push_watched=False, push_collection=False, push_playback=False, push_ratings=False)
+                                push_watched=False, push_collection=False, push_playback=False, push_ratings=False,
+                                ignore_unmatched=False)
         db = _FakeSession([[conn]])
 
         out = await data_export.build_media_connections(db, user_id=1)
@@ -229,7 +230,7 @@ class SecretCategoryTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_scrobble_connection_has_no_secret_fields(self) -> None:
         conn = SimpleNamespace(type="jellyfin", name="Jellyfin", server_user_id="u1", server_username=None,
-                                sync_collection=True, sync_watched=True, sync_playback=True)
+                                sync_collection=True, sync_watched=True, sync_playback=True, ignore_unmatched=False)
         db = _FakeSession([[conn]])
 
         out = await data_export.build_scrobble_connections(db, user_id=1)

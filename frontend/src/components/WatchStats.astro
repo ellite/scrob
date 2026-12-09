@@ -8,9 +8,11 @@ interface Props {
   watchTimeMinutes?: number;
   lastWatchedAt?: string | null;
   timeZone?: string;
+  /** Show/season pages: link to that slice of the watch history (#321). */
+  historyHref?: string;
 }
 
-const { plays = 0, watchTimeMinutes = 0, lastWatchedAt, timeZone } = Astro.props;
+const { plays = 0, watchTimeMinutes = 0, lastWatchedAt, timeZone, historyHref } = Astro.props;
 const lastWatchedDate = formatWatchedDate(lastWatchedAt, timeZone);
 function formatMinutes(mins: number) {
   const h = Math.round(mins / 60);
@@ -40,6 +42,12 @@ const watchTimeLabel = watchTimeMinutes > 0 && watchTimeMinutes < 30
       <span class="inline-flex items-center px-3 py-1.5 bg-zinc-900/70 border border-zinc-800 text-zinc-300 text-xs rounded-lg font-bold">
         {m.watch_stats_last_watched({ date: lastWatchedDate })}
       </span>
+    )}
+    {historyHref && plays > 0 && (
+      <a href={historyHref} class="inline-flex items-center gap-1 px-3 py-1.5 bg-zinc-900/70 border border-zinc-800 text-blue-400 hover:text-blue-300 hover:border-zinc-700 text-xs rounded-lg font-bold transition-colors">
+        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" class="w-3.5 h-3.5"><path stroke-linecap="round" stroke-linejoin="round" d="M12 6v6h4.5m4.5 0a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
+        {m.history_view_history()}
+      </a>
     )}
   </div>
 )}
