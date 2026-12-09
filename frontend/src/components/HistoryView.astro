@@ -22,7 +22,7 @@ const { basePath, scope: fixedScope = {}, backHref } = Astro.props;
 
 const { token } = Astro.locals;
 const pageSize = resolvePageSize(Astro.url.searchParams.get("page_size"), Astro.locals.settings?.page_size ?? 40);
-const page =Number(Astro.url.searchParams.get("page") || 1);
+const page = Number(Astro.url.searchParams.get("page") || 1);
 const type = Astro.url.searchParams.get("type") || undefined;
 const q = Astro.url.searchParams.get("q") || "";
 const isShowScope = fixedScope.show_tmdb_id != null || fixedScope.show_tvdb_id != null;
