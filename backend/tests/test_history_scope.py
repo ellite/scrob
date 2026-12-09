@@ -67,7 +67,7 @@ class HistoryScopeTests(unittest.IsolatedAsyncioTestCase):
             await db.commit()
 
     async def _history(self, **filters):
-        params = dict(page=1, page_size=50, type=None, q=None, show_tmdb_id=None,
+        params = dict(page=1, page_size=50, type=None, q=None, my_rating=[], show_tmdb_id=None,
                       show_tvdb_id=None, season=None, list_id=None)
         params.update(filters)
         async with self.Session() as db:
