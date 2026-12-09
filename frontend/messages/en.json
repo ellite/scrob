@@ -536,6 +536,7 @@
   "filter_lists": "Lists",
   "filter_in_a_list": "In a List",
   "filter_not_in_a_list": "Not In a List",
+  "filter_missing_episodes": "With Missing Episodes",
   "filter_dropped": "Dropped",
   "filter_dropped_option": "Dropped",
   "filter_not_dropped_option": "Not dropped",
