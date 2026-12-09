@@ -261,10 +261,17 @@ const baseUrl = historyUrl();
 
   <div
     id="history-select-bar"
-    class="hidden fixed left-1/2 -translate-x-1/2 bottom-20 md:bottom-6 z-50 items-center gap-3 bg-zinc-900 border border-zinc-700 rounded-2xl shadow-2xl px-4 py-3"
+    class="hidden fixed left-1/2 -translate-x-1/2 bottom-20 md:bottom-6 z-50 items-center justify-center flex-wrap gap-2 sm:gap-3 w-max max-w-[calc(100vw-1rem)] bg-zinc-900 border border-zinc-700 rounded-2xl shadow-2xl px-4 py-3"
   >
+    <!-- Sits just above the bar at the bar's width, so the bar's own buttons never move. -->
+    <form id="history-redate-panel" class="hidden absolute left-0 right-0 bottom-full mb-2 flex-wrap items-center gap-2 bg-zinc-900 border border-zinc-700 rounded-2xl shadow-2xl px-4 py-3">
+      <label for="history-redate-input" class="basis-full text-xs font-bold uppercase tracking-wider text-zinc-400">{m.history_redate_selected_title()}</label>
+      <input id="history-redate-input" type="datetime-local" required class="flex-1 min-w-0 px-3 py-1.5 bg-zinc-800 border border-zinc-700 rounded-xl text-sm text-zinc-200 focus:outline-none focus:border-blue-500 [color-scheme:dark]" />
+      <button id="history-redate-save" type="submit" class="px-3 py-1.5 rounded-full text-sm font-medium bg-blue-600 text-white hover:bg-blue-500 disabled:opacity-40 cursor-pointer">{m.common_save()}</button>
+    </form>
     <span id="history-select-count" class="text-sm font-medium text-zinc-300 whitespace-nowrap">{m.history_selected_count({ count: 0 })}</span>
     <button id="history-select-cancel" type="button" class="px-3 py-1.5 rounded-full text-sm font-medium bg-zinc-800 text-zinc-300 hover:text-zinc-100 cursor-pointer">{m.common_cancel()}</button>
+    <button id="history-select-redate" type="button" aria-expanded="false" aria-controls="history-redate-panel" class="whitespace-nowrap px-3 py-1.5 rounded-full text-sm font-medium bg-zinc-800 text-zinc-100 hover:bg-zinc-700 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer" disabled>{m.history_redate_selected()}</button>
     <button id="history-select-delete" type="button" class="px-3 py-1.5 rounded-full text-sm font-medium bg-red-600 text-white hover:bg-red-500 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer" disabled>{m.common_delete()}</button>
   </div>
 </Base>
@@ -407,6 +414,10 @@ const baseUrl = historyUrl();
   const countEl = document.getElementById('history-select-count');
   const cancelBtn = document.getElementById('history-select-cancel');
   const deleteBtn = document.getElementById('history-select-delete') as HTMLButtonElement | null;
+  const redateBtn = document.getElementById('history-select-redate') as HTMLButtonElement | null;
+  const redatePanel = document.getElementById('history-redate-panel') as HTMLFormElement | null;
+  const redateInput = document.getElementById('history-redate-input') as HTMLInputElement | null;
+  const redateSave = document.getElementById('history-redate-save') as HTMLButtonElement | null;
   const root = document.documentElement;
   const selected = new Set<string>();
   let selecting = false;
@@ -431,6 +442,21 @@ const baseUrl = historyUrl();
 
     if (countEl) countEl.textContent = m.history_selected_count({ count: selected.size });
     if (deleteBtn) deleteBtn.disabled = selected.size === 0;
+    if (redateBtn) redateBtn.disabled = selected.size === 0;
+    if (selected.size === 0) showRedate(false);
+  }
+
+  function showRedate(on: boolean) {
+    redatePanel?.classList.toggle('hidden', !on);
+    redatePanel?.classList.toggle('flex', on);
+    redateBtn?.setAttribute('aria-expanded', String(on));
+    if (on && redateInput) {
+      // Local "now" for the datetime-local input, like the watch picker.
+      const d = new Date();
+      const p = (n: number) => String(n).padStart(2, '0');
+      redateInput.value = redateInput.max = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+      redateInput.focus();
+    }
   }
 
   function setSelecting(on: boolean) {
@@ -510,6 +536,41 @@ const baseUrl = historyUrl();
       deleteBtn.textContent = m.history_delete_selected_failed();
       deleteBtn.disabled = false;
       setTimeout(() => { deleteBtn.textContent = m.common_delete(); }, 2000);
+    }
+  });
+
+  redateBtn?.addEventListener('click', () => showRedate(redatePanel?.classList.contains('hidden') ?? false));
+
+  // Escape closes the date row and hands focus back to the button that opened it.
+  redatePanel?.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    e.preventDefault();
+    // Only the row closes; the document-level Escape would also leave select mode.
+    e.stopPropagation();
+    showRedate(false);
+    redateBtn?.focus();
+  });
+
+  redatePanel?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (selected.size === 0 || !redateInput?.value || !redateSave) return;
+    const token = (window as any).__AUTH_TOKEN__ ?? '';
+    redateSave.disabled = true;
+    redateSave.textContent = m.common_saving();
+    try {
+      const res = await fetch('/api/proxy/history/events/redate', {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
+        // The input is local time; send it as UTC.
+        body: JSON.stringify({ ids: Array.from(selected).map(Number), watched_at: new Date(redateInput.value).toISOString() }),
+      });
+      if (!res.ok) throw new Error('Failed');
+      // Reload like the delete: moved entries change day groups and pages.
+      window.location.reload();
+    } catch {
+      redateSave.textContent = m.history_delete_selected_failed();
+      redateSave.disabled = false;
+      setTimeout(() => { redateSave.textContent = m.common_save(); }, 2000);
     }
   });
 

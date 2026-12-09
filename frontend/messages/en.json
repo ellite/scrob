@@ -901,6 +901,8 @@
   ],
   "history_delete_selected_body": "This removes them from your watch history. This cannot be undone.",
   "history_delete_selected_failed": "Failed - retry",
+  "history_redate_selected": "Change date",
+  "history_redate_selected_title": "New date for the selected entries",
   "dropped_page_title": "Dropped",
   "dropped_summary": [
     {

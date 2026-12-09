@@ -125,7 +125,9 @@ class _PlexHistoryFakeDB:
 
     def __init__(self, conn, existing_watch_rows, pending_push_rows=None):
         self.conn = conn
-        self.existing_watch_rows = existing_watch_rows
+        # (id, media_id, watched_at, provisional[, original_watched_at]) -
+        # rows without the fifth element were never moved to another date.
+        self.existing_watch_rows = [row if len(row) == 5 else (*row, None) for row in existing_watch_rows]
         # (pending_push_id, media_id, pushed_at) rows - defaults to none
         # still awaiting their echo, since most of these tests aren't
         # exercising that reconciliation path.
