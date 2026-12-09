@@ -9,17 +9,20 @@ from contextlib import asynccontextmanager
 from sqlalchemy.ext.asyncio import AsyncSession
 from db import engine, Base
 import models # noqa: F401
-from routers import webhooks, media, history, ratings, sync, shows, auth, lists, oidc, profile, trakt, simkl, wetrakr, mdblist, bingebase, comments, admin, compat, export, yamtrack, calendar, saved_filters
+from routers import webhooks, media, history, ratings, sync, shows, auth, lists, oidc, profile, trakt, simkl, wetrakr, mdblist, bingebase, comments, admin, compat, export, yamtrack, calendar, saved_filters, external_ratings
 
 from core.access_log import install as install_access_log_redaction
 install_access_log_redaction()
+
+from core.dns_compat import install as install_dns_compat
+install_dns_compat()
 
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
 from core.limiter import limiter
 
-from sqlalchemy import or_, select, update, delete
+from sqlalchemy import or_, select, update, delete, func
 from models.sync import SyncJob, SyncStatus
 from core.job_retention import prune_old_sync_jobs
 from core import tmdb
@@ -118,6 +121,25 @@ async def _auto_sync_scheduler():
         try:
             async_session = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
             async with async_session() as db:
+                try:
+                    from core.list_cleanup import prune_watched_list_items
+                    pending_list_pushes = []
+                    await prune_watched_list_items(db, pending_list_pushes)
+                    await db.commit()
+                    for user_id, slug, media, season in pending_list_pushes:
+                        # One failed push must not skip the others: the local
+                        # removals are already committed.
+                        try:
+                            if slug is None:
+                                await lists._push_watchlist_item(db, user_id, media, season_number=season, remove=True)
+                            else:
+                                await lists._push_list_item_to_trakt(db, user_id, slug, media, season_number=season, remove=True)
+                        except Exception:
+                            log.exception("List auto-removal push failed")
+                            await db.rollback()
+                except Exception:
+                    log.exception("List auto-removal failed")
+                    await db.rollback()
                 if datetime.now(timezone.utc).replace(tzinfo=None) - last_prune >= timedelta(hours=1):
                     last_prune = datetime.now(timezone.utc).replace(tzinfo=None)
                     try:
@@ -786,6 +808,9 @@ async def lifespan(app: FastAPI):
         )
         await db.execute(delete(PlaybackSession))
         await db.commit()
+        if (await db.execute(select(func.count()).select_from(User))).scalar_one() == 0:
+            from core.setup_token import announce_setup_token
+            announce_setup_token()
         try:
             await prune_old_sync_jobs(db)
         except Exception:
@@ -892,6 +917,7 @@ app.include_router(admin.router, prefix="/admin", tags=["admin"])
 app.include_router(export.router, prefix="/export", tags=["export"])
 app.include_router(yamtrack.router, prefix="/yamtrack", tags=["yamtrack"])
 app.include_router(calendar.router, prefix="/calendar", tags=["calendar"])
+app.include_router(external_ratings.router, prefix="/external-ratings", tags=["external-ratings"])
 app.include_router(saved_filters.router, prefix="/saved-filters", tags=["saved-filters"])
 app.include_router(compat.router, tags=["compat"])
 

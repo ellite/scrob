@@ -38,7 +38,7 @@ class ExplorePageSizeTests(unittest.IsolatedAsyncioTestCase):
         args = dict(type=kind, category=category, page=page, page_size=size,
                     genre=[], exclude_genre=[], year=[], min_rating=None, status=None,
                     original_language=None, exclude_language=[], network=None, company=None,
-                    collection=[], watch=[], arr=[], in_list=[], my_rating=[],
+                    collection=[], watch=[], arr=[], in_list=[], my_rating=[], dropped=[],
                     db=SimpleNamespace(execute=AsyncMock(return_value=_Result())),
                     current_user=SimpleNamespace(id=7))
         args.update(filters)

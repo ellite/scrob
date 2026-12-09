@@ -27,9 +27,10 @@ test("Explore caps explicit and account sizes at fifty", () => {
   assert.equal(resolvePageSize("40", 100, 50), 40);
 });
 
-for (const page of ["movies.astro", "shows.astro", "collection/movies.astro", "collection/shows.astro", "history.astro"]) {
+// History pages render through components/HistoryView.astro.
+for (const page of ["pages/movies.astro", "pages/shows.astro", "pages/collection/movies.astro", "pages/collection/shows.astro", "components/HistoryView.astro"]) {
   test(`${page} sends and preserves the selected page size`, async () => {
-    const source = await readFile(new URL(`../src/pages/${page}`, import.meta.url), "utf8");
+    const source = await readFile(new URL(`../src/${page}`, import.meta.url), "utf8");
     assert.match(source, /page_size: pageSize/);
     assert.match(source, /<PageSizeSelect value=\{pageSize\}/);
     assert.match(source, /page_size/);
