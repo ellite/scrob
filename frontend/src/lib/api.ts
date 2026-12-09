@@ -152,6 +152,7 @@ export interface EpisodeItem {
 
 export interface ShowSummary {
   tmdb_id: number;
+  tvdb_id?: number | null;
   title: string;
   poster_path: string | null;
   backdrop_path: string | null;
@@ -291,7 +292,19 @@ export interface ShowSeasonOverride {
   target_show_title: string | null;
 }
 
+// An item automatic removal took off a list, restorable for seven days (#338).
+export interface ListRemoval {
+  id: number;
+  list_id: number;
+  list_name: string | null;
+  season_number: number | null;
+  removed_at: string;
+  media: { id: number; title: string; media_type: string; year: string | null; poster_path: string | null };
+}
+
 export interface UserList {
+  auto_remove_watched: boolean;
+  auto_remove_include_earlier: boolean;
   id: number;
   name: string;
   description: string | null;
@@ -563,6 +576,12 @@ export interface UserSettings {
   rate_prompt_episodes: boolean;
   duplicate_watch_window_minutes: number | null;
   condense_history_by_show: boolean;
+  one_click_watched?: boolean;
+  home_sections?: { key: string; visible: boolean }[] | null;
+  view_modes?: Partial<Record<"next_up" | "movies" | "shows", "grid" | "list">> | null;
+  spoiler_protection?: Partial<Record<"titles" | "overviews" | "images" | "ratings" | "runtime" | "comments", boolean>> | null;
+  rating_source: 'tmdb' | 'imdb' | 'tomatometer' | 'popcornmeter' | 'metacritic' | 'letterboxd' | 'trakt';
+  rating_show_tmdb: boolean;
   /** Order key, or null to inherit server_episode_order. */
   default_episode_order: string | null;
   /** What default_episode_order = null resolves to (admin-configured). */
@@ -582,6 +601,7 @@ export interface MediaServerConnection {
   sync_watched: boolean;
   sync_ratings: boolean;
   sync_playback: boolean;
+  ignore_unmatched?: boolean;
   push_watched: boolean;
   push_collection: boolean;
   push_playback: boolean;
@@ -604,6 +624,7 @@ export interface MediaServerConnectionCreate {
   sync_watched?: boolean;
   sync_ratings?: boolean;
   sync_playback?: boolean;
+  ignore_unmatched?: boolean;
   push_watched?: boolean;
   push_collection?: boolean;
   push_playback?: boolean;
@@ -660,6 +681,7 @@ export interface ScrobbleConnection {
   sync_collection: boolean;
   sync_watched: boolean;
   sync_playback: boolean;
+  ignore_unmatched?: boolean;
   created_at: string;
 }
 
@@ -671,9 +693,22 @@ export interface ScrobbleConnectionCreate {
   sync_collection?: boolean;
   sync_watched?: boolean;
   sync_playback?: boolean;
+  ignore_unmatched?: boolean;
 }
 
-export type ScrobbleConnectionUpdate = Pick<ScrobbleConnectionCreate, "sync_collection" | "sync_watched" | "sync_playback">;
+export type ScrobbleConnectionUpdate = Pick<ScrobbleConnectionCreate, "sync_collection" | "sync_watched" | "sync_playback" | "ignore_unmatched">;
+
+/** Narrows /history to one show, one season of it, or one list's titles (#321). */
+export interface HistoryScopeParams {
+  show_tmdb_id?: number;
+  show_tvdb_id?: number;
+  season?: number;
+  list_id?: number;
+}
+
+export type HistoryScope =
+  | { kind: "show"; title: string | null; poster_path: string | null; show_tmdb_id: number | null; show_tvdb_id: number | null; season: number | null; seasons: number[] }
+  | { kind: "list"; title: string; list_id: number; is_watchlist: boolean };
 
 export interface ServiceStatus {
   configured: boolean;
@@ -1274,6 +1309,8 @@ export interface CalendarEntry {
   episode_name: string | null;
   collected: boolean;
   watched: boolean;
+  // On the calendar only because the show is on the watchlist (#396).
+  from_watchlist?: boolean;
 }
 
 export interface CalendarPayload {
@@ -1293,6 +1330,12 @@ export interface CalendarResponse {
 
 // API calls
 export const api = {
+  externalRatings: {
+    map: (token: string) =>
+      get<{ source: string; show_tmdb: boolean; values: Record<string, number>; stale: string[]; missing: string[] }>("/external-ratings/map", undefined, token),
+    get: (mediaType: string, tmdbId: number, token?: string) =>
+      get<{ source: string; show_tmdb: boolean; has_api_key: boolean; ratings: Record<string, { value: number; votes: number | null; url: string | null }> }>(`/external-ratings/${mediaType}/${tmdbId}`, undefined, token),
+  },
   auth: {
     login: (body: FormData) =>
       post<LoginResponse>("/auth/login", body),
@@ -1457,7 +1500,7 @@ export const api = {
     getCompany: (companyId: number, token?: string) =>
       get<StudioHeader>(`/media/company/${companyId}`, undefined, token),
 
-    tmdbList: (params: { type: string; category?: string; page?: number; genre?: string[]; exclude_genre?: string[]; year?: number[]; min_rating?: number; status?: string; collection?: string[]; watch?: string[]; arr?: string[]; my_rating?: number[]; original_language?: string; exclude_language?: string[]; in_list?: string[]; network?: number; company?: number }, token?: string) =>
+    tmdbList: (params: { type: string; category?: string; page?: number; genre?: string[]; exclude_genre?: string[]; year?: number[]; min_rating?: number; status?: string; collection?: string[]; watch?: string[]; arr?: string[]; my_rating?: number[]; original_language?: string; exclude_language?: string[]; in_list?: string[]; dropped?: string[]; network?: number; company?: number }, token?: string) =>
       get<{ results: MediaItem[]; page: number; total_pages: number; total_results: number }>("/media/tmdb/list", params, token),
 
     search: (q: string, type?: string, page: number = 1, year?: number, token?: string, inLibrary?: boolean) =>
@@ -1590,8 +1633,8 @@ export const api = {
   },
 
   history: {
-    list: (params?: { page?: number; page_size?: number; type?: string; q?: string; my_rating?: number[] }, token?: string) =>
-      get<{ page: number; page_size: number; total_pages: number; total_results: number; results: WatchEvent[] }>("/history", params, token),
+    list: (params?: HistoryScopeParams & { page?: number; page_size?: number; type?: string; q?: string; my_rating?: number[] }, token?: string) =>
+      get<{ page: number; page_size: number; total_pages: number; total_results: number; results: WatchEvent[]; scope?: HistoryScope }>("/history", params, token),
 
     markAsWatched: (body: { tmdb_id: number; media_type: string; watched_at?: string | null; completed?: boolean }, token: string) =>
       post<{ message: string }>("/history", body, token),
@@ -1641,6 +1684,11 @@ export const api = {
   lists: {
     getAll: (token: string) =>
       get<{ lists: UserList[] }>("/lists", undefined, token),
+    getSummary: (token: string) =>
+      get<{ lists: Pick<UserList, "id" | "name" | "is_watchlist" | "auto_remove_watched" | "auto_remove_include_earlier">[] }>(
+        "/lists", { summary: "true" }, token),
+    getRemovals: (token: string) =>
+      get<{ removals: ListRemoval[] }>("/lists/removals", undefined, token),
     getPublic: (token?: string) =>
       get<{ lists: PublicList[] }>("/lists/public", undefined, token),
     create: (body: { name: string; description?: string; privacy_level?: PrivacyLevel }, token: string) =>

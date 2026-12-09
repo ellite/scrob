@@ -124,6 +124,7 @@ class MyRatingQueryTests(unittest.IsolatedAsyncioTestCase):
 
         response = await get_history(
             page=1, page_size=40, type=None, q=None, my_rating=[9, 10],
+            show_tmdb_id=None, show_tvdb_id=None, season=None, list_id=None,
             db=db, current_user=SimpleNamespace(id=42),
         )
 
@@ -143,6 +144,7 @@ class MyRatingQueryTests(unittest.IsolatedAsyncioTestCase):
 
         await get_history(
             page=1, page_size=40, type=None, q=None, my_rating=[],
+            show_tmdb_id=None, show_tvdb_id=None, season=None, list_id=None,
             db=db, current_user=SimpleNamespace(id=42),
         )
 

@@ -29,8 +29,13 @@ for (const page of ["collection/movies.astro", "collection/shows.astro"]) {
   });
 }
 
-test("history.astro filters by My Rating and keeps it across tabs, search, and pages (#316)", async () => {
-  const source = await pageSource("history.astro");
+// History pages (/history and the per-show/-list ones) share HistoryView.astro.
+async function historyViewSource() {
+  return readFile(path.join(frontendRoot, "src", "components", "HistoryView.astro"), "utf8");
+}
+
+test("HistoryView filters by My Rating and keeps it across tabs, search, and pages (#316)", async () => {
+  const source = await historyViewSource();
   assert.match(source, /import \{ MY_RATING_OPTIONS, parseMyRating \} from "\.\.\/lib\/my-rating"/);
   assert.match(source, /const myRating = parseMyRating\(Astro\.url\)/);
   assert.match(source, /my_rating:\s*myRating/);
@@ -43,9 +48,10 @@ test("the My Rating values and chips are defined once, in lib/my-rating.ts", asy
   const source = await readFile(path.join(frontendRoot, "src", "lib", "my-rating.ts"), "utf8");
   assert.match(source, /getAll\("my_rating"\).*Number\.isInteger\(n\) && n >= 1 && n <= 10/);
   assert.match(source, /export const MY_RATING_OPTIONS/);
-  for (const page of ["movies.astro", "shows.astro", "collection/movies.astro", "collection/shows.astro", "history.astro"]) {
+  for (const page of ["movies.astro", "shows.astro", "collection/movies.astro", "collection/shows.astro"]) {
     assert.doesNotMatch(await pageSource(page), /getAll\("my_rating"\)|const MY_RATING_OPTIONS/);
   }
+  assert.doesNotMatch(await historyViewSource(), /getAll\("my_rating"\)|const MY_RATING_OPTIONS/);
 });
 
 test("the API client exposes My Rating to the movie, show, explore, and history requests", async () => {

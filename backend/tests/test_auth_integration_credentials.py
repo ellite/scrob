@@ -609,8 +609,11 @@ class RegisterRoleEscalationTests(unittest.IsolatedAsyncioTestCase):
             username="first",
             password="password123",
             role=UserRole.user,
+            setup_token="the-setup-token",
         )
-        with patch.object(auth.app_settings, "require_email_validation", False):
+        with patch.object(auth.app_settings, "require_email_validation", False), \
+             patch.object(auth.app_settings, "setup_token", "the-setup-token"), \
+             patch.object(auth, "discard_setup_token"):
             new_user = await auth.register.__wrapped__(SimpleNamespace(), user_in, db)
 
         self.assertEqual(new_user.role, UserRole.admin)
