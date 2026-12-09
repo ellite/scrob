@@ -38,7 +38,8 @@ test("HistoryView filters by My Rating and keeps it across tabs, search, and pag
   const source = await historyViewSource();
   assert.match(source, /import \{ MY_RATING_OPTIONS, parseMyRating \} from "\.\.\/lib\/my-rating"/);
   assert.match(source, /const myRating = parseMyRating\(Astro\.url\)/);
-  assert.match(source, /my_rating:\s*myRating/);
+  assert.match(source, /if \(myRating\.length\) historyQuery\.my_rating = myRating;/);
+  assert.match(source, /api\.history\.list\(historyQuery, token\)/);
   assert.match(source, /append\("my_rating", String\(rating\)\)/);
   assert.match(source, /name="my_rating"/);
   assert.match(source, /key:\s*"my_rating", label:\s*m\.filter_my_rating\(\)/);
