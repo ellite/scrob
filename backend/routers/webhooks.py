@@ -2169,6 +2169,20 @@ async def emby_webhook_connection(
 
 # ── Plex ───────────────────────────────────────────────────────────────────────
 
+async def _plex_section_excluded(db: AsyncSession, conn, data: dict) -> bool:
+    """True when the connection has explicit "Libraries to sync" selected and the
+    event's library section is not one of them. No selection means every library
+    is allowed, and an event without a section id cannot be judged (#631)."""
+    section_id = data.get("library_section_id")
+    if not section_id or conn is None:
+        return False
+    sel_result = await db.execute(
+        select(PlexLibrarySelection).where(PlexLibrarySelection.connection_id == conn.id)
+    )
+    selected_keys = {row.library_key for row in sel_result.scalars().all()}
+    return bool(selected_keys) and str(section_id) not in selected_keys
+
+
 def parse_plex_payload(payload: dict) -> dict | None:
     event = payload.get("event", "")
     metadata = payload.get("Metadata") or {}
@@ -2925,6 +2939,11 @@ async def _handle_plex_webhook(request: Request, db: AsyncSession, api_key: str,
     tmdb_key = await _get_tmdb_key(db, settings)
 
     session_key = f"plex:{user.id}:{data['session_key']}"
+
+    # Playback, watched and rating events honour "Libraries to sync" the same
+    # way library.new/library.update do (#631).
+    if event.startswith("media.") and await _plex_section_excluded(db, conn, data):
+        return {"status": "ignored", "reason": f"library section {data.get('library_section_id')} not in sync selection"}
 
     if event in ("media.play", "media.resume", "media.pause", "media.stop", "media.scrobble", "media.rate"):
         if _is_duplicate_webhook_delivery(f"{session_key}:{event}"):
