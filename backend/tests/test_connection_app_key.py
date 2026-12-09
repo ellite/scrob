@@ -14,13 +14,18 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import httpx
+from pydantic import ValidationError
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.compiler import compiles
+from sqlalchemy.pool import StaticPool
 
 os.environ.setdefault("SECRET_KEY", "test-secret")
 os.environ.setdefault("DATABASE_URL", "postgresql+asyncpg://test:test@localhost/test")
 
 import schemas
 from core import arvio, nuvio
-from models.base import MediaType
+from models.base import Base, MediaType
 from models.connections import MediaServerConnection
 from models.media import Media
 from routers import auth as auth_router
@@ -510,6 +515,65 @@ class LoginAndTestAppKeyTests(unittest.IsolatedAsyncioTestCase):
         for endpoint in ("login_nuvio", "test_nuvio", "login_arvio", "test_arvio"):
             with self.subTest(endpoint):
                 self.assertIsNone(await self._call(endpoint))
+
+
+@compiles(JSONB, "sqlite")
+def _jsonb_as_json_on_sqlite(type_, compiler, **kw):
+    return "JSON"
+
+
+class StoredKeyOwnershipTests(unittest.IsolatedAsyncioTestCase):
+    """connection_id may only reach the caller's own connection of the same
+    provider - checked against a real (SQLite) query, not a fake."""
+
+    async def asyncSetUp(self) -> None:
+        self.engine = create_async_engine(
+            "sqlite+aiosqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
+        )
+        async with self.engine.begin() as conn:
+            await conn.run_sync(lambda c: Base.metadata.create_all(c, tables=[MediaServerConnection.__table__]))
+        self.db = async_sessionmaker(self.engine, expire_on_commit=False)()
+        self.db.add_all([
+            _conn("nuvio", id=4, user_id=7, app_key="mine"),
+            _conn("nuvio", id=5, user_id=8, app_key="someone-elses"),
+            _conn("arvio", id=6, user_id=7, app_key="my-arvio-key"),
+        ])
+        await self.db.commit()
+
+    async def asyncTearDown(self) -> None:
+        await self.db.close()
+        await self.engine.dispose()
+
+    async def test_own_connection_of_the_same_type(self) -> None:
+        self.assertEqual(await auth_router._request_app_key(self.db, 7, "nuvio", None, 4), "mine")
+
+    async def test_another_users_connection_is_not_used(self) -> None:
+        self.assertIsNone(await auth_router._request_app_key(self.db, 7, "nuvio", None, 5))
+
+    async def test_a_connection_of_another_provider_is_not_used(self) -> None:
+        self.assertIsNone(await auth_router._request_app_key(self.db, 7, "nuvio", None, 6))
+
+
+class AppKeyLengthTests(unittest.TestCase):
+    """The column holds 1000 characters; longer input must be a 422, not a
+    PostgreSQL error (500)."""
+
+    def test_every_request_schema_rejects_an_overlong_key(self) -> None:
+        too_long = "k" * 1001
+        builders = {
+            "create": lambda v: schemas.MediaServerConnectionCreate(type="nuvio", name="n", url="u", token="t", **v),
+            "update": lambda v: schemas.MediaServerConnectionUpdate(**v),
+            "nuvio-login": lambda v: schemas.NuvioLoginRequest(email="a@example.com", password="p", **v),
+            "test-nuvio": lambda v: schemas.NuvioConnectionTestRequest(url="u", token="t", profile_id=1, **v),
+            "arvio-login": lambda v: schemas.ArvioLoginRequest(email="a@example.com", password="p", **v),
+            "test-arvio": lambda v: schemas.ArvioConnectionTestRequest(url="u", token="t", profile_id="p", **v),
+        }
+        field = "app" + "_key"
+        for name, build in builders.items():
+            with self.subTest(name):
+                build({field: "k" * 1000})
+                with self.assertRaises(ValidationError):
+                    build({field: too_long})
 
 
 if __name__ == "__main__":

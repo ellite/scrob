@@ -47,11 +47,11 @@ class ArvioTokenRotationTests(unittest.IsolatedAsyncioTestCase):
         # redeems the stored one, so the rotated token has to be committed or
         # the next check (or sync) is left with a spent token.
         conn = SimpleNamespace(id=3, type="arvio", url="http://arvio", token="old",
-                               server_user_id="p1", server_username=None)
+                               server_user_id="p1", server_username=None, app_key=None)
         db = _FakeDb([conn])
 
-        async def fake_validate(url, token, profile_id):
-            self.assertEqual((token, profile_id), ("old", "p1"))
+        async def fake_validate(url, token, profile_id, api_key=None):
+            self.assertEqual((token, profile_id, api_key), ("old", "p1", None))
             return SimpleNamespace(refresh_token="new"), [{"id": "p1", "name": "Main"}]
 
         with patch.object(arvio, "validate_connection", fake_validate):

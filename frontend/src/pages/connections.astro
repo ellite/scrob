@@ -105,10 +105,10 @@ const sonarrConfigured   = !!(settings.sonarr_url && settings.sonarr_token);
                       {(conn.type === "nuvio" || conn.type === "arvio") && (
                         <div class="space-y-2">
                           <label for={`conn-app-key-${conn.id}`} class="block text-sm font-medium text-zinc-400">{m.conn_app_key()}</label>
-                          <input type="password" id={`conn-app-key-${conn.id}`} class="conn-app-key-input w-full bg-zinc-950 border border-zinc-800 rounded-lg px-4 py-3 text-zinc-100 focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all" data-conn-id={conn.id} autocomplete="off" placeholder={conn.has_app_key ? m.conn_app_key_saved() : ""} />
-                          <p class="text-xs text-zinc-500">{m.conn_app_key_hint()}</p>
+                          <input type="password" id={`conn-app-key-${conn.id}`} class="conn-app-key-input w-full bg-zinc-950 border border-zinc-800 rounded-lg px-4 py-3 text-zinc-100 focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all" data-conn-id={conn.id} autocomplete="new-password" placeholder={conn.has_app_key ? m.conn_app_key_saved() : ""} />
+                          <p class="text-xs text-zinc-500">{conn.has_app_key ? m.conn_app_key_hint_saved() : m.conn_app_key_hint()}</p>
                           {conn.has_app_key && (
-                            <label class="flex items-center gap-2 text-sm text-zinc-400 cursor-pointer">
+                            <label class="conn-app-key-clear-row flex items-center gap-2 text-sm text-zinc-400 cursor-pointer">
                               <input type="checkbox" class="conn-app-key-clear w-4 h-4 rounded cursor-pointer" data-conn-id={conn.id} />
                               {m.conn_app_key_remove()}
                             </label>
@@ -399,7 +399,7 @@ const sonarrConfigured   = !!(settings.sonarr_url && settings.sonarr_token);
                     </div>
                     <div id="new-app-key-row" class="space-y-2 hidden">
                       <label for="new-app-key" class="block text-sm font-medium text-zinc-400">{m.conn_app_key()}</label>
-                      <input type="password" id="new-app-key" autocomplete="off" class="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-4 py-3 text-zinc-100 focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all" />
+                      <input type="password" id="new-app-key" autocomplete="new-password" class="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-4 py-3 text-zinc-100 focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all" />
                       <p class="text-xs text-zinc-500">{m.conn_app_key_hint()}</p>
                     </div>
                     <div id="new-nuvio-email-row" class="space-y-2 hidden">
@@ -1965,6 +1965,7 @@ const sonarrConfigured   = !!(settings.sonarr_url && settings.sonarr_token);
 <script>
   import { m } from '../paraglide/messages.js';
   import { formatDateTime, formatList, formatNumber } from '../lib/format';
+  import { appKeyPatchFields, appKeyRequestFields } from '../lib/appKey';
 
   const appData = document.getElementById('app-data');
   const token = appData?.dataset.token ?? '';
@@ -3312,6 +3313,26 @@ const sonarrConfigured   = !!(settings.sonarr_url && settings.sonarr_token);
   }
 
 
+  // App key field of a Nuvio / ARVIO connection card (#414), see lib/appKey.ts.
+  const cardAppKey = (card: Element | null | undefined, connId: string | null) => ({
+    typed: (card?.querySelector('.conn-app-key-input') as HTMLInputElement | null)?.value ?? '',
+    remove: !!(card?.querySelector('.conn-app-key-clear') as HTMLInputElement | null)?.checked,
+    connectionId: connId ? Number(connId) : null,
+  });
+  // After a PATCH saved it: empty the field again and show what is stored now.
+  const resetCardAppKey = (card: Element | null | undefined, saved: { has_app_key?: boolean }) => {
+    const input = card?.querySelector('.conn-app-key-input') as HTMLInputElement | null;
+    if (input) {
+      input.value = '';
+      input.placeholder = saved.has_app_key ? m.conn_app_key_saved() : '';
+      const hint = input.nextElementSibling as HTMLElement | null;
+      if (hint) hint.textContent = saved.has_app_key ? m.conn_app_key_hint_saved() : m.conn_app_key_hint();
+    }
+    const clear = card?.querySelector('.conn-app-key-clear') as HTMLInputElement | null;
+    if (clear) clear.checked = false;
+    card?.querySelector('.conn-app-key-clear-row')?.classList.toggle('hidden', !saved.has_app_key);
+  };
+
   const postIntegrationCredentials = (path: string, credentials: Record<string, string>) =>
     fetch(path, {
       method: 'POST',
@@ -3369,12 +3390,12 @@ const sonarrConfigured   = !!(settings.sonarr_url && settings.sonarr_token);
               return;
             }
             let testRes: Response;
-            if (connType === 'nuvio') {
-              const appKey = (card?.querySelector('.conn-app-key-input') as HTMLInputElement | null)?.value.trim() || undefined;
-              testRes = await fetch('/api/proxy/auth/test-nuvio', {
+            const isCloudLogin = connType === 'nuvio' || connType === 'arvio';
+            if (isCloudLogin) {
+              testRes = await fetch(`/api/proxy/auth/test-${connType}`, {
                 method: 'POST',
                 headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
-                body: JSON.stringify({ url: u, token: t, profile_id: parseInt(ui), app_key: appKey, connection_id: connId ? Number(connId) : undefined }),
+                body: JSON.stringify({ url: u, token: t, profile_id: connType === 'nuvio' ? parseInt(ui) : ui, ...appKeyRequestFields(cardAppKey(card, connId)) }),
               });
             } else {
               const testEndpoint = `/api/proxy/auth/test-${connType === 'plex' ? 'plex' : connType === 'emby' ? 'emby' : 'jellyfin'}`;
@@ -3387,16 +3408,19 @@ const sonarrConfigured   = !!(settings.sonarr_url && settings.sonarr_token);
             if (testRes.ok) {
               showMessage(testData.message || m.conn_connection_successful());
               if (connId) setConnStatus(`conn-status-${connId}`, 'connected');
-              if (connType === 'nuvio' && connId) {
+              if (isCloudLogin && connId) {
+                // The test redeemed the single-use refresh token with this
+                // card's app key: save the new token together with that key.
                 const saveTokenRes = await fetch(`/api/proxy/auth/connections/${connId}`, {
                   method: 'PATCH',
                   headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ token: testData.refresh_token }),
+                  body: JSON.stringify({ token: testData.refresh_token, ...appKeyPatchFields(cardAppKey(card, connId)) }),
                 });
                 if (!saveTokenRes.ok) throw new Error(m.conn_nuvio_session_was_validated_but_could());
                 const savedConnection = await saveTokenRes.json();
                 const tokenInput = card?.querySelector('.conn-token-input') as HTMLInputElement | null;
-                if (tokenInput) tokenInput.value = savedConnection.token;
+                if (tokenInput && savedConnection.token) tokenInput.value = savedConnection.token;
+                resetCardAppKey(card, savedConnection);
                 card?.querySelector('.nuvio-reauth')?.classList.add('hidden');
               }
             } else {
@@ -3428,10 +3452,7 @@ const sonarrConfigured   = !!(settings.sonarr_url && settings.sonarr_token);
             card?.querySelectorAll('.conn-pref-checkbox').forEach((cb: any) => {
               body[cb.getAttribute('data-pref')] = cb.checked;
             });
-            const appKeyInput = card?.querySelector('.conn-app-key-input') as HTMLInputElement | null;
-            const appKeyClear = card?.querySelector('.conn-app-key-clear') as HTMLInputElement | null;
-            if (appKeyClear?.checked) body.app_key = null;
-            else if (appKeyInput?.value.trim()) body.app_key = appKeyInput.value.trim();
+            Object.assign(body, appKeyPatchFields(cardAppKey(card, connId)));
             // Collect selected Plex monitored users
             const userPicker = card?.querySelector('.plex-user-picker');
             if (userPicker) {
@@ -3450,11 +3471,7 @@ const sonarrConfigured   = !!(settings.sonarr_url && settings.sonarr_token);
             const savedConnection = await saveRes.json();
             const savedTokenInput = card?.querySelector('.conn-token-input') as HTMLInputElement | null;
             if (savedTokenInput && savedConnection.token) savedTokenInput.value = savedConnection.token;
-            if (appKeyInput) {
-              appKeyInput.value = '';
-              appKeyInput.placeholder = savedConnection.has_app_key ? m.conn_app_key_saved() : '';
-            }
-            if (appKeyClear) appKeyClear.checked = false;
+            resetCardAppKey(card, savedConnection);
             // Save libraries if they've been loaded
             const libList = card?.querySelector('.conn-libraries-list');
             if (libList && libList.querySelector('.library-checkbox')) {
@@ -4751,12 +4768,12 @@ const sonarrConfigured   = !!(settings.sonarr_url && settings.sonarr_token);
           const reauthUrlInput = card?.querySelector('.conn-url-input') as HTMLInputElement | null;
           const reauthUrl = reauthUrlInput?.value.trim() || defaultUrl;
           // Same for a self-hosted backend's app key: the typed one, else the
-          // backend uses the key stored on this connection.
-          const reauthAppKey = (card?.querySelector('.conn-app-key-input') as HTMLInputElement | null)?.value.trim() || undefined;
+          // one stored on this connection, none if "Remove saved key" is ticked.
+          const reauthAppKey = cardAppKey(card, connId);
           const loginRes = await fetch(loginEndpoint, {
             method: 'POST',
             headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
-            body: JSON.stringify({ email, password, url: reauthUrl, app_key: reauthAppKey, connection_id: connId ? Number(connId) : undefined }),
+            body: JSON.stringify({ email, password, url: reauthUrl, ...appKeyRequestFields(reauthAppKey) }),
           });
           const loginData = await loginRes.json();
           if (!loginRes.ok) throw new Error(loginData.detail || m.conn_provider_sign_in_failed({ provider: isArvio ? 'ARVIO' : 'Nuvio' }));
@@ -4778,10 +4795,11 @@ const sonarrConfigured   = !!(settings.sonarr_url && settings.sonarr_token);
           const saveRes = await fetch(`/api/proxy/auth/connections/${connId}`, {
             method: 'PATCH',
             headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
-            body: JSON.stringify({ token: loginData.refresh_token, server_user_id: profileSelect.value }),
+            body: JSON.stringify({ token: loginData.refresh_token, server_user_id: profileSelect.value, ...appKeyPatchFields(reauthAppKey) }),
           });
           const saved = await saveRes.json();
           if (!saveRes.ok) throw new Error(saved.detail || m.conn_signed_in_but_the_new_session());
+          resetCardAppKey(card, saved);
 
           if (tokenInput) tokenInput.value = saved.token;
           if (connId) setConnStatus(`conn-status-${connId}`, 'connected');

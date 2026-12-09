@@ -31,7 +31,7 @@ class MediaServerConnection(Base):
     # Nuvio / ARVIO: Supabase anon ("app") key of a self-hosted backend. NULL
     # falls back to the env var, then to the official cloud key (#414). Never
     # echoed back in responses - only has_app_key is.
-    app_key                 : Mapped[Optional[str]] = mapped_column(String(1000), nullable=True)
+    app_key                 : Mapped[Optional[str]] = mapped_column(String(1000), nullable=True)  # = schemas.APP_KEY_MAX_LENGTH
 
     # Inbound sync flags (source → Scrob)
     sync_collection  : Mapped[bool] = mapped_column(Boolean, nullable=False, default=True,  server_default="true")
