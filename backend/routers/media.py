@@ -500,44 +500,12 @@ async def enrich_with_state(
                 s.get("episode_count", 0) for s in seasons if s.get("season_number", 0) != 0
             )
 
-        # 2. For shows not in local DB (or to ensure accuracy), fetch details from TMDB
-        missing_show_ids = [tid for tid in show_tmdb_ids if tid not in total_map]
-        
-        # We also need to get ALL episode TMDB IDs for these shows to correctly identify
-        # watched episodes that might not have a show_id link.
-        # This is expensive, so we only do it if the user has watched episodes.
-        tmdb_key = await get_user_tmdb_key(db, user_id)
-        if show_tmdb_ids and check_tmdb_key(tmdb_key):
-            async def fetch_show_and_seasons(tid: int):
-                try:
-                    data = await tmdb.get_show(tid, api_key=tmdb_key)
-                    ep_ids = set()
-                    # We need to fetch each season to get the episode IDs.
-                    # This is too slow for 20 shows. 
-                    # INSTEAD: Let's use the show_id join but ALSO try to match by TMDB ID 
-                    # if we can find which episodes belong to which show.
-                    # Actually, mark_show_watched ALREADY ENSURES show_id is set.
-                    # If it's NOT set, it's a legacy or sync issue.
-                    return tid, data, ep_ids
-                except Exception:
-                    return tid, None, set()
-
-            if missing_show_ids:
-                try:
-                    missing_results = await asyncio.wait_for(
-                        asyncio.gather(*[fetch_show_and_seasons(tid) for tid in missing_show_ids]),
-                        timeout=_TMDB_FANOUT_TIMEOUT,
-                    )
-                except (asyncio.TimeoutError, tmdb.TMDBUnavailable):
-                    missing_results = []
-                for tid, data, _ in missing_results:
-                    if data:
-                        seasons = data.get("seasons", [])
-                        show_status_map[tid] = data.get("status", "")
-                        show_seasons_map[tid] = seasons
-                        total_map[tid] = sum(
-                            s.get("episode_count", 0) for s in seasons if s.get("season_number", 0) != 0
-                        )
+        # 2. Shows without a local row get no TMDB lookup. Every count divided
+        # by a show's total below - watched, collected, rewatch progress - is
+        # joined through the local shows row, so for such a show all of them
+        # are 0 and every card field (collection_pct, watch_pct, watched,
+        # watch_started, season items) comes out the same without its totals.
+        # Fetching tmdb.get_show for each one made show searches slow.
 
         # Count distinct watched episodes per show, deduplicated by (season, episode).
         # We find episodes by their show_id link.
@@ -629,7 +597,8 @@ async def enrich_with_state(
         }
         FINAL_STATUSES = {"Ended", "Canceled"}
         needs_live_call = [
-            tid for tid in show_tmdb_ids
+            # dict.fromkeys: a season list item repeats its show's id - one call per show.
+            tid for tid in dict.fromkeys(show_tmdb_ids)
             if tid not in prefetched
             and (0 < show_pct.get(tid, 0) < 100 or 0 < show_watched_count_map.get(tid, 0))
             and show_status_map.get(tid, "") not in FINAL_STATUSES
