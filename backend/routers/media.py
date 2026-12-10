@@ -438,13 +438,16 @@ async def enrich_with_state(
         active_rewatches_by_show = await get_active_rewatches_for_shows(db, user_id, ep_show_ids)
 
         rewatching_media_ids = {row[1] for row in ep_rows if row[2] in active_rewatches_by_show}
-        non_rewatching_tmdb_ids = [row[0] for row in ep_rows if row[2] not in active_rewatches_by_show]
+        # Own name: these are episode TMDB ids. Reusing the show block's
+        # non_rewatching_tmdb_ids here made the season/show counts below filter
+        # ShowModel.tmdb_id by episode ids - season items in mixed lists got 0.
+        non_rewatching_ep_tmdb_ids = [row[0] for row in ep_rows if row[2] not in active_rewatches_by_show]
 
-        if non_rewatching_tmdb_ids:
+        if non_rewatching_ep_tmdb_ids:
             q = await db.execute(
                 select(Media.tmdb_id)
                 .join(WatchEvent, WatchEvent.media_id == Media.id)
-                .where(WatchEvent.user_id == user_id, WatchEvent.completed == True, Media.tmdb_id.in_(non_rewatching_tmdb_ids), Media.media_type == MediaType.episode)
+                .where(WatchEvent.user_id == user_id, WatchEvent.completed == True, Media.tmdb_id.in_(non_rewatching_ep_tmdb_ids), Media.media_type == MediaType.episode)
                 .distinct()
             )
             watched_episodes = {r[0] for r in q.all()}
