@@ -26,6 +26,7 @@ const langs = Astro.url.searchParams.getAll("lang");
 const excludedLangs = Astro.url.searchParams.getAll("exclude_lang");
 const inList = Astro.url.searchParams.getAll("in_list");
 const dropped = Astro.url.searchParams.getAll("dropped");
+const hidden = Astro.url.searchParams.getAll("hidden");
 const myRating = parseMyRating(Astro.url);
 const page = Number(Astro.url.searchParams.get("page") ?? 1);
 const { token, user } = Astro.locals;
@@ -66,6 +67,7 @@ if (hasTmdbKey) {
       ...(excludedLangs.length ? { exclude_language: excludedLangs } : {}),
       ...(inList.length ? { in_list: inList } : {}),
       ...(token && dropped.length ? { dropped } : {}),
+      ...(token && hidden.length ? { hidden } : {}),
       ...(myRating.length ? { my_rating: myRating } : {}),
     }, token);
   } catch (e) {
@@ -101,6 +103,7 @@ langs.forEach((l) => baseParams.append("lang", l));
 excludedLangs.forEach((l) => baseParams.append("exclude_lang", l));
 inList.forEach((v) => baseParams.append("in_list", v));
 dropped.forEach((v) => baseParams.append("dropped", v));
+hidden.forEach((v) => baseParams.append("hidden", v));
 myRating.forEach((rating) => baseParams.append("my_rating", String(rating)));
 const baseUrl = `/shows?${baseParams.toString()}`;
 const viewMode: "grid" | "list" = viewModes?.shows === "list" ? "list" : "grid";
@@ -148,6 +151,7 @@ const viewMode: "grid" | "list" = viewModes?.shows === "list" ? "list" : "grid";
               { key: "watch", label: m.filter_watched(), options: [{ value: "watched", label: m.filter_watched_option() }, { value: "unwatched", label: m.filter_unwatched_option() }, { value: "started", label: "In Progress" }], selected: watch },
               { key: "my_rating", label: m.filter_my_rating(), options: MY_RATING_OPTIONS, selected: myRating.map(String) },
               { key: "dropped", label: m.filter_dropped(), multi: false, options: [{ value: "out", label: m.filter_not_dropped_option() }, { value: "in", label: m.filter_dropped_option() }], selected: dropped },
+              { key: "hidden", label: m.filter_explore_hidden(), multi: false, options: [{ value: "in", label: m.filter_explore_hidden_option() }], selected: hidden },
             ] : []),
             ...(hasSonarr ? [{ key: "arr", label: "Sonarr", options: [{ value: "added", label: m.filter_in_sonarr() }, { value: "notadded", label: m.filter_not_in_sonarr() }], selected: arr }] : []),
             { key: "lang", label: m.filter_language(), options: LANGUAGES, selected: langs, excluded: excludedLangs, tristate: true },
