@@ -352,6 +352,8 @@
   "sync_job_items_progress": "{processed} / {total} itens",
   "filters_title": "Filtros",
   "filters_clear": "Limpar filtros",
+  "filters_back_to_top": "Topo",
+  "filters_back_to_top_label": "Topo: voltar aos filtros",
   "filters_clear_all": "Limpar tudo",
   "filters_apply": "Aplicar filtros",
   "filters_no_years": "Nenhum ano disponível",

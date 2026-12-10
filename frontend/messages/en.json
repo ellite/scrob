@@ -352,6 +352,8 @@
   "sync_job_items_progress": "{processed} / {total} items",
   "filters_title": "Filters",
   "filters_clear": "Clear filters",
+  "filters_back_to_top": "Top",
+  "filters_back_to_top_label": "Top: back to the filters",
   "filters_clear_all": "Clear all",
   "filters_apply": "Apply Filters",
   "filters_no_years": "No years available",
