@@ -17,6 +17,10 @@ from core import scrob_import
 from core.scrob_import import apply_scrob_import, parse_scrob_export, ScrobImportData
 from routers import trakt as trakt_router
 from routers import export as export_router
+from core import data_export
+from models.events import WatchEvent
+from models.media import Media, MediaType
+from models.show import Show
 
 
 def _build_zip(files: dict) -> bytes:
@@ -349,6 +353,170 @@ class MediaConnectionsImportTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(stats["connections"], 0)
         self.assertEqual(stats["skipped"], 1)
+
+
+class _InstanceSession(_FakeSession):
+    """An empty target instance: every query finds nothing, and rows the
+    import creates are found again by the patched identity lookups below."""
+
+    def __init__(self):
+        super().__init__([])
+        self.execute = AsyncMock(return_value=_Result([]))
+
+    def find_show(self, tvdb_id=None, **_ids):
+        return next((o for o in self.added if isinstance(o, Show) and o.tvdb_id == tvdb_id), None)
+
+    def find_media(self, media_type, tvdb_id=None, **_ids):
+        return next((o for o in self.added if isinstance(o, Media) and o.media_type == media_type
+                     and tvdb_id and o.tvdb_id == tvdb_id), None)
+
+
+class TvdbOnlyShowRoundTripTests(unittest.IsolatedAsyncioTestCase):
+    """A show created from TheTVDB with no TMDB counterpart has no tmdb_id on
+    its Show or Media rows. A backup has to carry its TVDB identities, and the
+    restore has to rebuild it from them instead of skipping every entry."""
+
+    async def _export_and_parse(self) -> ScrobImportData:
+        user = SimpleNamespace(id=1, username="alice", api_key="k", created_at=datetime(2026, 1, 1))
+        show = SimpleNamespace(id=9, tmdb_id=None, tvdb_id=83214, title="Tatort", first_air_date="1970-11-29")
+        episode = SimpleNamespace(id=2, tmdb_id=None, tvdb_id=9000001, title="Taxi nach Leipzig", release_date=None,
+                                  media_type=MediaType.episode, season_number=3, episode_number=4, show_id=9)
+        series = SimpleNamespace(id=3, tmdb_id=None, tvdb_id=83214, title="Tatort", release_date="1970-11-29",
+                                 media_type=MediaType.series, season_number=None, episode_number=None, show_id=None)
+        rated_at = datetime(2026, 2, 1)
+        event = SimpleNamespace(id=1, watched_at=datetime(2026, 1, 5, 20, 15))
+        watchlist = SimpleNamespace(id=7, is_watchlist=True, name="Watchlist")
+        # execute() order: UserProfileData, history rows, history shows, rating rows,
+        # episode-rating shows, collection rows, collection shows, lists, watchlist items
+        db = _FakeSession([
+            [None],
+            [(event, episode)], [show],
+            [(SimpleNamespace(rating=8, rated_at=rated_at, season_number=None), series),
+             (SimpleNamespace(rating=7, rated_at=rated_at, season_number=3), series),
+             (SimpleNamespace(rating=9, rated_at=rated_at, season_number=None), episode)],
+            [show],
+            [(SimpleNamespace(added_at=datetime(2026, 1, 6)), episode)], [show],
+            [watchlist], [(SimpleNamespace(id=1, added_at=rated_at, notes=None), series)],
+        ])
+
+        payload = await data_export.build_export_zip(
+            db, user, None,
+            include_watched=True, include_ratings=True, include_collection=True,
+            include_lists=True, include_comments=False,
+        )
+        return parse_scrob_export(payload)
+
+    async def test_export_keeps_the_tvdb_show_and_episode_ids(self) -> None:
+        data = await self._export_and_parse()
+
+        tvdb_show = {"title": "Tatort", "year": 1970, "ids": {"tmdb": None, "tvdb": 83214}}
+        self.assertEqual(data.history_episodes[0]["show"], tvdb_show)
+        self.assertEqual(data.history_episodes[0]["episode"]["ids"], {"tmdb": None, "tvdb": 9000001})
+        self.assertEqual(data.collection_episodes[0]["episode"]["ids"], {"tmdb": None, "tvdb": 9000001})
+        self.assertEqual(data.ratings["episodes"][0]["episode"]["ids"], {"tmdb": None, "tvdb": 9000001})
+        self.assertEqual(data.ratings["shows"][0]["show"], tvdb_show)
+        self.assertEqual(data.ratings["seasons"][0]["show"], tvdb_show)
+        self.assertEqual(data.watchlist[0]["show"], tvdb_show)
+
+    async def test_restore_rebuilds_the_show_with_its_tvdb_numbering(self) -> None:
+        data = await self._export_and_parse()
+        db = _InstanceSession()
+
+        async def find_show(_db, **ids):
+            return db.find_show(**ids)
+
+        async def find_media(_db, media_type, **ids):
+            return db.find_media(media_type, **ids)
+
+        with patch.object(scrob_import, "find_show", find_show), \
+                patch.object(scrob_import, "find_media", find_media), \
+                patch("core.identity.find_show", find_show), \
+                patch("core.identity.find_media", find_media), \
+                patch.object(scrob_import, "load_existing_watch_times", AsyncMock(return_value={})), \
+                patch.object(scrob_import, "get_dedup_window_minutes", AsyncMock(return_value=0)), \
+                patch.object(scrob_import, "record_rewatch_progress", AsyncMock()), \
+                patch.object(scrob_import, "get_or_create_watchlist", AsyncMock(return_value=SimpleNamespace(id=70))), \
+                patch.object(trakt_router, "_get_or_create_show", AsyncMock(side_effect=AssertionError("TMDB lookup"))):
+            stats = await apply_scrob_import(
+                db, job_id=1, user_id=2, data=data, api_key=None,
+                **{**_EMPTY_INCLUDE, "include_watched": True, "include_ratings": True,
+                   "include_collection": True, "include_lists": True},
+            )
+
+        self.assertEqual(stats["errors"], 0)
+        self.assertEqual((stats["episodes"], stats["collected"], stats["ratings"], stats["list_items"]), (1, 1, 3, 1))
+        shows = [o for o in db.added if isinstance(o, Show)]
+        self.assertEqual([(s.tvdb_id, s.tmdb_id, s.canonical_source, s.title) for s in shows],
+                         [(83214, None, "tvdb", "Tatort")])
+        episodes = [o for o in db.added if isinstance(o, Media) and o.media_type == MediaType.episode]
+        self.assertEqual([(e.tvdb_id, e.tmdb_id, e.show_id, e.season_number, e.episode_number, e.title) for e in episodes],
+                         [(9000001, None, shows[0].id, 3, 4, "Taxi nach Leipzig")])
+        series = [o for o in db.added if isinstance(o, Media) and o.media_type == MediaType.series]
+        self.assertEqual([(s.tvdb_id, s.tmdb_id) for s in series], [(83214, None)])
+        ratings = {(r.media_id, r.season_number, r.rating) for r in db.added if type(r).__name__ == "Rating"}
+        self.assertEqual(ratings, {(series[0].id, None, 8.0), (series[0].id, 3, 7.0), (episodes[0].id, None, 9.0)})
+        self.assertEqual([e.media_id for e in db.added if isinstance(e, WatchEvent)], [episodes[0].id])
+        # No TMDB id to record, so the manual collection entry points at the row itself.
+        self.assertEqual([f.source_id for f in db.added if type(f).__name__ == "CollectionFile"], [str(episodes[0].id)])
+
+    _SHOW = {"title": "Tatort", "year": 1970, "ids": {"tmdb": None, "tvdb": 83214}}
+    _EPISODE = {"season": 3, "number": 4, "title": "Taxi nach Leipzig", "ids": {"tmdb": None, "tvdb": 9000001}}
+
+    async def _restore(self, db: "_InstanceSession", data: ScrobImportData, **include) -> dict:
+        async def find_show(_db, **ids):
+            return db.find_show(**ids)
+
+        async def find_media(_db, media_type, **ids):
+            return db.find_media(media_type, **ids)
+
+        with patch.object(scrob_import, "find_show", find_show), \
+                patch.object(scrob_import, "find_media", find_media), \
+                patch.object(scrob_import, "load_existing_watch_times", AsyncMock(return_value={})), \
+                patch.object(scrob_import, "get_dedup_window_minutes", AsyncMock(return_value=0)), \
+                patch.object(trakt_router, "_get_or_create_series_media", AsyncMock(return_value=SimpleNamespace(id=900))):
+            return await apply_scrob_import(db, job_id=1, user_id=2, data=data, api_key=None, **{**_EMPTY_INCLUDE, **include})
+
+    async def test_tvdb_numbering_is_not_forced_onto_a_tmdb_numbered_show(self) -> None:
+        # The target already has this show, matched to TMDB and numbered by it:
+        # TheTVDB's S3E4 may be a different episode there, so nothing is guessed.
+        db = _InstanceSession()
+        db.added.append(Show(id=5, tmdb_id=68595, tvdb_id=83214, canonical_source="tmdb", title="Tatort"))
+        data = ScrobImportData(history_episodes=[{
+            "type": "episode", "watched_at": "2026-01-05T20:15:00.000Z", "episode": self._EPISODE, "show": self._SHOW,
+        }])
+
+        stats = await self._restore(db, data, include_watched=True)
+
+        self.assertEqual((stats["episodes"], stats["skipped"], stats["errors"]), (0, 1, 0))
+        self.assertFalse([o for o in db.added if isinstance(o, (Media, WatchEvent))])
+
+    async def test_tvdb_season_rating_is_not_forced_onto_a_tmdb_numbered_show(self) -> None:
+        # The show rating carries over to the TMDB series row; TheTVDB's
+        # season 3 may not be TMDB's season 3, so that rating is skipped.
+        db = _InstanceSession()
+        db.added.append(Show(id=5, tmdb_id=68595, tvdb_id=83214, canonical_source="tmdb", title="Tatort"))
+        data = ScrobImportData(ratings={
+            "movies": [], "episodes": [],
+            "shows": [{"rating": 8, "type": "show", "show": self._SHOW}],
+            "seasons": [{"rating": 7, "type": "season", "season": {"number": 3}, "show": self._SHOW}],
+        })
+
+        stats = await self._restore(db, data, include_ratings=True)
+
+        self.assertEqual((stats["ratings"], stats["skipped"], stats["errors"]), (1, 1, 0))
+        self.assertEqual([(r.media_id, r.season_number) for r in db.added if type(r).__name__ == "Rating"], [(900, None)])
+
+    async def test_tvdb_episode_id_owned_by_another_show_is_not_reused(self) -> None:
+        db = _InstanceSession()
+        db.added.append(Show(id=5, tmdb_id=None, tvdb_id=83214, canonical_source="tvdb", title="Tatort"))
+        db.added.append(Media(id=40, tmdb_id=None, tvdb_id=9000001, media_type=MediaType.episode, show_id=6,
+                              season_number=1, episode_number=1, title="Someone else's episode"))
+        data = ScrobImportData(collection_episodes=[{"type": "episode", "episode": self._EPISODE, "show": self._SHOW}])
+
+        stats = await self._restore(db, data, include_collection=True)
+
+        self.assertEqual((stats["collected"], stats["skipped"], stats["errors"]), (0, 1, 0))
+        self.assertEqual([o.id for o in db.added if isinstance(o, Media)], [40])
 
 
 class ConnectionsImportTests(unittest.IsolatedAsyncioTestCase):
