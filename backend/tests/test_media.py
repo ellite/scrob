@@ -130,6 +130,7 @@ class TmdbListStudioParamsTests(unittest.IsolatedAsyncioTestCase):
             type=MediaType.movie, category="popular", page=1, genre=[], year=[],
             min_rating=None, status=None, original_language=None, network=None,
             company=None, collection=[], watch=[], arr=[], in_list=[], exclude_language=[], exclude_genre=[], my_rating=[], dropped=[],
+            provider=[], offer=[],
             db=SimpleNamespace(execute=AsyncMock(return_value=_FakeExecResult())),
             current_user=SimpleNamespace(id=7),
         )
@@ -191,6 +192,7 @@ class TmdbListExcludeLanguageTests(unittest.IsolatedAsyncioTestCase):
                 type=MediaType.series, category=category, page=1, genre=[], year=[], min_rating=None,
                 status=None, original_language=None, network=None, company=None, collection=[],
                 watch=[], arr=[], in_list=[], exclude_language=exclude, exclude_genre=[], my_rating=[], dropped=[],
+                provider=[], offer=[],
                 db=SimpleNamespace(execute=AsyncMock(return_value=_FakeExecResult())),
                 current_user=SimpleNamespace(id=7),
             )
@@ -225,6 +227,7 @@ class TmdbListExcludeGenreTests(unittest.IsolatedAsyncioTestCase):
                 type=media_type, category="trending", page=1, genre=[], year=[], min_rating=None,
                 status=None, original_language=None, network=None, company=None, collection=[],
                 watch=[], arr=[], in_list=[], exclude_language=[], exclude_genre=exclude, dropped=[],
+                provider=[], offer=[],
                 db=SimpleNamespace(execute=AsyncMock(return_value=_FakeExecResult())),
                 current_user=SimpleNamespace(id=7),
             )
@@ -242,6 +245,113 @@ class TmdbListExcludeGenreTests(unittest.IsolatedAsyncioTestCase):
     async def test_no_exclusion_passes_none(self) -> None:
         disc = await self._call(MediaType.movie, [])
         self.assertTrue(disc.await_count == 0)
+
+
+class _ProfileRow(_FakeExecResult):
+    """db.execute result for the profile lookup: (country, streaming_services)."""
+
+    def __init__(self, row):
+        self._row = row
+
+    def first(self):
+        return self._row
+
+
+class TmdbListStreamingFilterTests(unittest.IsolatedAsyncioTestCase):
+    """provider=/offer= on /media/tmdb/list go to TMDB discover as
+    with_watch_providers / with_watch_monetization_types, matched in the
+    country from the user's profile (US without one), and force the discover
+    path even for the plain trending category."""
+
+    async def _call(self, media_type=MediaType.movie, provider=(), offer=(), profile=None, user=SimpleNamespace(id=7)):
+        disc = AsyncMock(return_value={"results": [], "page": 1, "total_pages": 1, "total_results": 0})
+        trending = AsyncMock(return_value={"results": [], "page": 1, "total_pages": 1, "total_results": 0})
+        name = "discover_movies" if media_type == MediaType.movie else "discover_shows"
+        trending_name = "get_trending_movies" if media_type == MediaType.movie else "get_trending_shows"
+        execute = AsyncMock(return_value=_ProfileRow(profile))
+        gs = SimpleNamespace(enable_logged_out_navigation=True, tmdb_api_key="k")
+        with patch.object(media_router, "get_user_tmdb_key", AsyncMock(return_value="k")), \
+             patch.object(media_router, "_get_global_settings", AsyncMock(return_value=gs)), \
+             patch.object(media_router, "check_tmdb_key", lambda _k: True), \
+             patch.object(media_router, "get_user_metadata_language", AsyncMock(return_value=None)), \
+             patch.object(media_router, "enrich_with_state", AsyncMock(side_effect=lambda db, uid, items: items)), \
+             patch.object(media_router.tmdb, name, disc), \
+             patch.object(media_router.tmdb, trending_name, trending):
+            await media_router.get_tmdb_list(
+                type=media_type, category="trending", page=1, genre=[], year=[], min_rating=None,
+                status=None, original_language=None, network=None, company=None, collection=[],
+                watch=[], arr=[], in_list=[], exclude_language=[], exclude_genre=[], my_rating=[], dropped=[],
+                provider=list(provider), offer=list(offer),
+                db=SimpleNamespace(execute=execute), current_user=user,
+            )
+        return disc, trending, execute
+
+    @staticmethod
+    def _profile_lookups(execute) -> int:
+        return sum("user_profiles" in str(c.args[0]) for c in execute.await_args_list)
+
+    async def test_providers_and_offers_go_to_discover_in_profile_country(self) -> None:
+        disc, trending, _ = await self._call(provider=["8", "337"], offer=["flatrate"], profile=("DE", ["9"]))
+        trending.assert_not_called()
+        kw = disc.await_args.kwargs
+        self.assertEqual(kw["watch_provider_ids"], [8, 337])
+        self.assertEqual(kw["watch_monetization_types"], ["flatrate"])
+        self.assertEqual(kw["watch_region"], "DE")
+
+    async def test_shows_get_the_same_filter(self) -> None:
+        disc, _, _ = await self._call(MediaType.series, provider=["15"], profile=("GB", []))
+        kw = disc.await_args.kwargs
+        self.assertEqual(kw["watch_provider_ids"], [15])
+        self.assertIsNone(kw["watch_monetization_types"])
+        self.assertEqual(kw["watch_region"], "GB")
+
+    async def test_mine_expands_to_the_saved_services(self) -> None:
+        disc, _, execute = await self._call(provider=["mine", "8"], profile=("DE", ["8", "1899"]))
+        self.assertEqual(self._profile_lookups(execute), 1)
+        self.assertEqual(disc.await_args.kwargs["watch_provider_ids"], [8, 1899])
+
+    async def test_free_also_covers_ad_supported_offers(self) -> None:
+        disc, _, _ = await self._call(offer=["free", "rent", "free"], profile=("DE", []))
+        kw = disc.await_args.kwargs
+        self.assertIsNone(kw["watch_provider_ids"])
+        self.assertEqual(kw["watch_monetization_types"], ["free", "ads", "rent"])
+
+    async def test_region_falls_back_to_us_without_a_profile_country(self) -> None:
+        disc, _, _ = await self._call(provider=["8"], profile=(None, []))
+        self.assertEqual(disc.await_args.kwargs["watch_region"], "US")
+
+    async def test_region_falls_back_to_us_without_a_profile(self) -> None:
+        disc, _, _ = await self._call(provider=["8"], profile=None)
+        self.assertEqual(disc.await_args.kwargs["watch_region"], "US")
+
+    async def test_anonymous_visitor_filters_in_us_and_mine_is_empty(self) -> None:
+        disc, _, execute = await self._call(provider=["mine", "9"], user=None)
+        self.assertEqual(self._profile_lookups(execute), 0)
+        kw = disc.await_args.kwargs
+        self.assertEqual(kw["watch_provider_ids"], [9])
+        self.assertEqual(kw["watch_region"], "US")
+
+    async def test_invalid_values_are_ignored(self) -> None:
+        disc, _, _ = await self._call(provider=["netflix", "-3", "0", " 8 "], offer=["cinema"], profile=("DE", []))
+        kw = disc.await_args.kwargs
+        self.assertEqual(kw["watch_provider_ids"], [8])
+        self.assertIsNone(kw["watch_monetization_types"])
+
+    async def test_only_invalid_values_leave_the_filter_off(self) -> None:
+        disc, trending, _ = await self._call(provider=["netflix"], offer=["cinema"], profile=("DE", []))
+        disc.assert_not_called()
+        trending.assert_awaited_once()
+
+    async def test_mine_without_saved_services_leaves_the_filter_off(self) -> None:
+        disc, trending, _ = await self._call(provider=["mine"], profile=("DE", None))
+        disc.assert_not_called()
+        trending.assert_awaited_once()
+
+    async def test_no_streaming_filter_skips_the_profile_lookup(self) -> None:
+        disc, trending, execute = await self._call()
+        disc.assert_not_called()
+        trending.assert_awaited_once()
+        self.assertEqual(self._profile_lookups(execute), 0)
 
 
 if __name__ == "__main__":
