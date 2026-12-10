@@ -77,6 +77,8 @@ from core.translations import (
     apply_media_translations,
     apply_show_translations,
 )
+from core.sort_title import title_order
+from models.show_translation import ShowTranslation
 
 router = APIRouter()
 
@@ -498,7 +500,16 @@ async def list_shows(
             .order_by(last_watched_sq.c.last_watched_at.desc().nulls_last())
         )
     else:
-        q = base_query.order_by(func.lower(ShowModel.title).asc())
+        # A-Z without leading articles, by the translated title when the user
+        # has a metadata language. The id breaks ties: "The Thing" and "Thing"
+        # share a key, and an unstable order shifts rows between pages.
+        lang = await get_user_metadata_language(db, current_user.id)
+        translation = None
+        if lang:
+            translation = aliased(ShowTranslation)
+            base_query = base_query.outerjoin(
+                translation, and_(translation.show_id == ShowModel.id, translation.language == lang))
+        q = base_query.order_by(title_order(ShowModel, translation).asc(), ShowModel.id)
 
     result = await db.execute(q.limit(page_size).offset(offset))
     results = [format_show(s) for s in result.scalars().all()]

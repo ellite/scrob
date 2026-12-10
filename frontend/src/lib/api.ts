@@ -733,6 +733,8 @@ export interface MediaItem {
   tvdb_id?: number | null;
   type: MediaType;
   title: string;
+  // A-Z key without leading article or punctuation (list detail only).
+  sort_title?: string | null;
   original_title?: string | null;
   overview?: string | null;
   poster_path: string | null;

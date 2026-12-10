@@ -34,6 +34,7 @@ from core.jellyfin import get_jellyfin_tmdb_id
 import core.trakt as trakt_client
 from core.enrichment import enrich_media, is_unmapped_tvdb_episode, create_media_safely, enrich_media_safely, apply_media_change_safely, enrich_episode_from_tvdb
 from core.identity import coerce_id, link_show_ids
+from core.sort_title import sort_title
 from core.episode_order import to_simkl_positions
 from core.episode_order import (
     ensure_episode_order_mapping,
@@ -454,6 +455,8 @@ async def sync_shows_batch(
                 "tmdb_id": tmdb_id,
                 "tvdb_id": _claimable_tvdb_id(tmdb_id, d),
                 "title": d.get("name"),
+                # Core insert: the Show model's validator does not run here.
+                "sort_title": sort_title(d.get("name")),
                 "original_title": d.get("original_name"),
                 "overview": d.get("overview"),
                 "poster_path": tmdb.poster_url(d.get("poster_path")),
@@ -481,7 +484,7 @@ async def sync_shows_batch(
                 },
             })
 
-        # Show has 12 value columns; 32767 / 12 = 2730 rows max per statement.
+        # Show has 13 value columns; 32767 / 13 = 2520 rows max per statement.
         # Use BATCH_SIZE (500) to stay well under the asyncpg 32767-parameter limit.
         update_cols = [k for k in values[0].keys() if k not in ("tmdb_id", "tvdb_id")]
         for i in range(0, len(values), BATCH_SIZE):
