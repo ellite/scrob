@@ -1,0 +1,20 @@
+---
+import { RESET_PARAM } from "../lib/filterMemory";
+import { m } from "../paraglide/messages.js";
+
+// Shown once after applyFilterMemory brought back the filters from the last
+// visit (#376), so a filtered page never looks like the full list.
+interface Props { restored: boolean }
+const { restored } = Astro.props;
+const resetHref = `${Astro.url.pathname}?${RESET_PARAM}=1`;
+---
+
+{restored && (
+  <div class="flex flex-wrap items-center gap-2 mb-6 text-sm" role="status">
+    <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-zinc-900 border border-zinc-800 text-zinc-400">
+      <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
+      {m.filters_restored()}
+    </span>
+    <a href={resetHref} class="px-3 py-1 rounded-full text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 transition-colors">{m.filters_restored_reset()}</a>
+  </div>
+)}

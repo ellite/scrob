@@ -2329,6 +2329,8 @@
   "filters_excluded_prefix": "not {label}",
   "filters_delete_named": "Delete {name}",
   "filters_delete_saved_body": "This removes the saved filter. This cannot be undone.",
+  "filters_restored": "Showing the filters from your last visit",
+  "filters_restored_reset": "Reset",
   "watch_stats_group": "Your watch stats",
   "watch_stats_play_one": "{count} play",
   "watch_stats_play_other": "{count} plays",

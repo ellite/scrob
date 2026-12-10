@@ -2329,6 +2329,8 @@
   "filters_excluded_prefix": "pas {label}",
   "filters_delete_named": "Supprimer {name}",
   "filters_delete_saved_body": "Cela supprime le filtre enregistré. Cette action est irréversible.",
+  "filters_restored": "Filtres de votre dernière visite",
+  "filters_restored_reset": "Réinitialiser",
   "watch_stats_group": "Vos statistiques de visionnage",
   "watch_stats_play_one": "{count} lecture",
   "watch_stats_play_other": "{count} lectures",

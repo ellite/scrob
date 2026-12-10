@@ -2329,6 +2329,8 @@
   "filters_excluded_prefix": "sem {label}",
   "filters_delete_named": "Eliminar {name}",
   "filters_delete_saved_body": "Isto remove o filtro guardado. Não pode ser anulado.",
+  "filters_restored": "Filtros da sua última visita",
+  "filters_restored_reset": "Repor",
   "watch_stats_group": "As suas estatísticas de visualização",
   "watch_stats_play_one": "{count} visualização",
   "watch_stats_play_other": "{count} visualizações",
