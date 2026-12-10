@@ -8,6 +8,7 @@ import WatchStats from "../../../components/WatchStats.astro";
 import CommentsSection from "../../../components/CommentsSection.astro";
 import TraktCommentsSection from "../../../components/TraktCommentsSection.astro";
 import CastCrewSection from "../../../components/CastCrewSection.astro";
+import CompanyLinks from "../../../components/CompanyLinks.astro";
 import VideoPlayer from "../../../components/VideoPlayer.astro";
 import ManualScrobble from "../../../components/ManualScrobble.astro";
 import TrailerButton from "../../../components/TrailerButton.astro";
@@ -231,19 +232,7 @@ const refreshUrl = isEpisode
                   </span>
                 )}
               </div>
-              {!isEpisode && (() => {
-                const cos = (item.production_companies ?? []).filter(c => c.logo_path).slice(0, 3);
-                return cos.length ? (
-                  <div class="flex flex-wrap items-center gap-2">
-                    {cos.map(c => {
-                      const inner = <div class="logo-swatch backdrop-blur-sm p-3 rounded-xl border border-gray-200/60 flex items-center"><img src={c.logo_path!} alt={c.name} title={c.name} class="h-5 max-w-[80px] object-contain" loading="lazy" /></div>;
-                      return c.id != null
-                        ? <a href={`/studio/${c.id}`} title={m.media_more_from_studio({ name: c.name })} class="transition hover:brightness-110">{inner}</a>
-                        : inner;
-                    })}
-                  </div>
-                ) : null;
-              })()}
+              {!isEpisode && <CompanyLinks entries={item.production_companies} kind="studio" />}
             </div>
 
             {user && (
