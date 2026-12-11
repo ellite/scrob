@@ -2438,5 +2438,15 @@
   "list_auto_remove_restore": "Restaurar",
   "list_auto_remove_restore_last_run": "Restaurar tudo da última execução",
   "list_auto_remove_restore_error": "Não foi possível restaurar.",
-  "list_auto_remove_restore_skipped": "Alguns itens já estavam na lista ou a lista já não existe."
+  "list_auto_remove_restore_skipped": "Alguns itens já estavam na lista ou a lista já não existe.",
+  "admin_seerr_enable": "Enviar pedidos de conteúdos pelo Seerr",
+  "admin_seerr_help": "O Seerr gere permissões, quotas e aprovações. Se enviar pedidos para o SeerrCatalog, o fluxo e os catálogos pessoais são mantidos. Utilizadores sem conta associada não podem pedir conteúdos.",
+  "admin_seerr_url": "URL base do Seerr",
+  "admin_seerr_key": "Chave API do Seerr",
+  "admin_seerr_key_help": "Deixe vazio para manter a chave guardada. A chave fica no servidor.",
+  "admin_seerr_accounts": "Contas Seerr associadas",
+  "admin_seerr_accounts_help": "Introduza o ID Seerr do URL do perfil de cada utilizador. Deixe vazio para desativar os pedidos desse utilizador Scrob. Cada conta só pode ser associada uma vez.",
+  "admin_seerr_user_id": "ID de utilizador Seerr",
+  "request_in_seerr": "Já pedido ou disponível no Seerr",
+  "conn_seerr_admin_managed": "Esta ligação é gerida pelo administrador. Peça-lhe para ativar o Seerr e associar a sua conta Scrob."
 }
