@@ -103,12 +103,16 @@ _cache = _TTLCache()
 # explicit Limits() leaves it unbounded) and keep keepalive_expiry short (#588).
 # No connection cap, as before: a pool wait would
 # count against _HTTP_TIMEOUT and could trip the breaker.
+# http2: over HTTP/1.1 each concurrent request needs its own connection, so a
+# fan-out of N requests after the pool went idle opened N connections and did
+# N DNS lookups. HTTP/2 multiplexes the whole burst over one connection.
 _client: httpx.AsyncClient | None = None
 
 
 def init_client() -> None:
     global _client
     _client = httpx.AsyncClient(
+        http2=True,
         timeout=httpx.Timeout(_HTTP_TIMEOUT),
         limits=httpx.Limits(
             max_connections=None, max_keepalive_connections=5, keepalive_expiry=30.0
