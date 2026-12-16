@@ -263,6 +263,7 @@ class UserSettings(Base):
     bingebase_scrobble: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true")
     bingebase_push_watched: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     bingebase_push_ratings: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    bingebase_auto_push_interval: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
 
     user : Mapped["User"] = relationship(back_populates="settings")
 

@@ -1327,6 +1327,16 @@ const sonarrConfigured   = !!(settings.sonarr_url && settings.sonarr_token);
                 </div>
               </div>
               <div id="bingebase-body" class="border-t border-zinc-800 hidden">
+                    <div class="flex flex-wrap items-center justify-between gap-4 px-6 pt-6">
+                      <label for="bingebase_auto_push_interval" class="text-sm text-zinc-300">{m.conn_push_interval()}</label>
+                      <select id="bingebase_auto_push_interval" class="bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-zinc-100">
+                        <option value="" selected={!settings.bingebase_auto_push_interval}>{m.conn_disabled()}</option>
+                        {AUTO_SYNC_INTERVAL_OPTIONS.map(({value,label}) => (
+                          <option value={String(value)} selected={settings.bingebase_auto_push_interval === value}>{label}</option>
+                        ))}
+                      </select>
+                    </div>
+
                 <div class="grid md:grid-cols-2 gap-8 px-6 py-6">
                   <div class="space-y-4">
                     <div class="space-y-2">
@@ -3591,6 +3601,8 @@ const sonarrConfigured   = !!(settings.sonarr_url && settings.sonarr_token);
               bingebase_webhook_url: (document.getElementById('bingebase_webhook_url') as HTMLInputElement)?.value || null,
               bingebase_api_key: (document.getElementById('bingebase_api_key') as HTMLInputElement)?.value || null,
             };
+            const interval = (document.getElementById('bingebase_auto_push_interval') as HTMLSelectElement)?.value;
+            body.bingebase_auto_push_interval = interval ? Number(interval) : null;
             const bingebaseKeys = ['bingebase_scrobble', 'bingebase_push_watched', 'bingebase_push_ratings'];
             for (const key of bingebaseKeys) {
               const el = document.getElementById(key) as HTMLInputElement | null;
