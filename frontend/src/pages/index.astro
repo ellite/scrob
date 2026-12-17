@@ -183,9 +183,9 @@ const discoverBackdropUrl = discoverPick?.backdrop_path
     );
   })()}
 
-  <div class="flex flex-col">
+  <div class="flex flex-col" id="home-sections" data-refresh-next-up={settings?.refresh_next_up_on_watched === true ? "true" : undefined}>
   {nextUp.length > 0 && settings?.minimalist_next_up && (
-    <section class="mb-16" style={orderStyle("next_up")}>
+    <section class="mb-16" style={orderStyle("next_up")} data-next-up-section>
       <div class="flex items-center justify-between mb-8">
         <h2 class="section-headline">{m.section_next_up()}</h2>
         <a href="/next-up" class="text-sm font-bold uppercase tracking-widest text-zinc-500 hover:text-blue-400 transition-all flex items-center gap-2 group/all">
@@ -210,7 +210,7 @@ const discoverBackdropUrl = discoverPick?.backdrop_path
     const rawBackdrop = hero.backdrop_path || hero.show_backdrop_path;
     const heroBackdrop = tmdbImageUrl(rawBackdrop, "w1280");
     return (
-      <section class={`relative mb-16 ${nextUpLeads ? "md:-mt-8" : ""}`} style={orderStyle("next_up")}>
+      <section class={`relative mb-16 ${nextUpLeads ? "md:-mt-8" : ""}`} style={orderStyle("next_up")} data-next-up-section>
         <div class="absolute top-0 left-1/2 -translate-x-1/2 w-screen overflow-hidden pointer-events-none" style="height: 100%;">
           {heroBackdrop ? (
             <img
@@ -638,4 +638,31 @@ const discoverBackdropUrl = discoverPick?.backdrop_path
             if (card) card.style.opacity = '';
           }
         });
+</script>
+
+<script>
+  // Opt-in: after an episode is marked watched, re-render the Next Up section
+  // so the finished episode makes way for the next one. The section is
+  // server-rendered, so fetch the page again and swap just that section in.
+  const homeSections = document.getElementById('home-sections');
+  if (homeSections?.dataset.refreshNextUp === 'true') {
+    let refreshing: Promise<void> | null = null;
+    const refreshNextUp = async () => {
+      try {
+        const res = await fetch(window.location.pathname, { credentials: 'same-origin', cache: 'no-store' });
+        if (!res.ok) return;
+        const doc = new DOMParser().parseFromString(await res.text(), 'text/html');
+        const fresh = doc.querySelector('[data-next-up-section]');
+        const current = homeSections.querySelector('[data-next-up-section]');
+        if (current && fresh) current.replaceWith(document.importNode(fresh, true));
+        else if (current) current.remove();
+        else if (fresh) homeSections.prepend(document.importNode(fresh, true));
+      } catch { /* keep the current section */ }
+    };
+    document.addEventListener('scrob:marked-watched', (e) => {
+      if ((e as CustomEvent).detail?.mediaType !== 'episode') return;
+      // One refresh at a time, so a slow earlier response can't overwrite a newer one.
+      refreshing = (refreshing ?? Promise.resolve()).then(refreshNextUp);
+    });
+  }
 </script>

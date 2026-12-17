@@ -14,6 +14,7 @@ import ManualScrobble from "../../../../../../components/ManualScrobble.astro";
 import VideoPlayer from "../../../../../../components/VideoPlayer.astro";
 import { api, type TvdbEpisodeDetail } from "../../../../../../lib/api";
 import { spoiler } from "../../../../../../lib/spoilers";
+import { nextEpisodeHref } from "../../../../../../lib/nextEpisode";
 export const prerender = false;
 
 const { id, season_number, episode_number } = Astro.params;
@@ -49,6 +50,16 @@ const season = episode?.season;
 const thumbnail = episode?.image_url || show?.poster_path || null;
 // #150: spoiler-prone parts are marked until the episode is watched.
 const seen = !!episode?.watched;
+// Opt-in: after this episode is marked watched, go to the next one. The TVDB
+// episode response has no season list, so this stays within the season.
+const autoNextHref = (Astro.locals.settings as any)?.auto_next_episode_on_watched === true && episode && !episode.unmatched
+  ? nextEpisodeHref(
+      `/show/tvdb/${id}`,
+      Number(season_number),
+      Number(episode_number),
+      (episode.episodes ?? []).map((e) => e.episode_number),
+    )
+  : null;
 ---
 
 <Base title={episode ? m.page_title_pair({ parent: show?.title ?? "", child: episode.name ?? m.media_episode_number({ number: episode_number! }) }) : m.episode_details_title()}>
@@ -213,6 +224,16 @@ const seen = !!episode?.watched;
 
             {user && !episode.unmatched && <WatchStats plays={episode.play_count} watchTimeMinutes={episode.watch_time_minutes} lastWatchedAt={episode.last_watched_at} timeZone={getViewerTimeZone(Astro.cookies)} />}
 
+            {user && autoNextHref && (
+              <div
+                id="auto-next-episode"
+                hidden
+                data-href={autoNextHref}
+                data-tmdb-id={episode.tmdb_id != null ? String(episode.tmdb_id) : ""}
+                data-media-id={episode.id != null ? String(episode.id) : ""}
+              ></div>
+            )}
+
             {user && !episode.unmatched && (
               <ManualScrobble
                 tmdbId={episode.tmdb_id}
@@ -320,6 +341,11 @@ const seen = !!episode?.watched;
     </div>
   )}
 </Base>
+
+<script>
+  import { followNextEpisodeOnWatched } from '../../../../../../lib/autoNextEpisode';
+  followNextEpisodeOnWatched();
+</script>
 
 <script>
   import { m } from '../../../../../../paraglide/messages.js';
