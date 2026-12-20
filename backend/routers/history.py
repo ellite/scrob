@@ -4091,6 +4091,42 @@ async def dismiss_session(
     return {"status": "ok"}
 
 
+# How long a webhook-driven session may go without an event before it is
+# assumed to have lost its stop (#655). A playing session gets the rest of its
+# runtime plus this grace, since some players report nothing between play and
+# stop; without a known runtime, or while paused, a flat limit applies.
+_STALE_PLAYING_GRACE = timedelta(hours=1)
+_STALE_UNKNOWN_RUNTIME = timedelta(hours=6)
+_STALE_PAUSED = timedelta(hours=24)
+
+
+def _is_stale_session(session: PlaybackSession, runtime_minutes: int | None, now: datetime) -> bool:
+    if session.state == "paused":
+        limit = _STALE_PAUSED
+    elif runtime_minutes:
+        remaining = max(0.0, 1.0 - (session.progress_percent or 0.0))
+        limit = timedelta(minutes=runtime_minutes * remaining) + _STALE_PLAYING_GRACE
+    else:
+        limit = _STALE_UNKNOWN_RUNTIME
+    return now - session.updated_at > limit
+
+
+async def expire_stale_sessions(db: AsyncSession) -> None:
+    """Drop webhook sessions that stopped getting updates. Manual sessions are
+    left to auto_complete_manual_sessions and the user."""
+    now = utcnow()
+    result = await db.execute(
+        select(PlaybackSession, Media)
+        .join(Media, Media.id == PlaybackSession.media_id)
+        .where(PlaybackSession.source != "manual")
+    )
+    stale = [s.id for s, media in result.all() if _is_stale_session(s, _effective_runtime(media), now)]
+    if not stale:
+        return
+    await db.execute(delete(PlaybackSession).where(PlaybackSession.id.in_(stale)))
+    await db.commit()
+
+
 async def auto_complete_manual_sessions(db: AsyncSession) -> None:
     """Complete any manual sessions where enough time has elapsed since the last heartbeat."""
     now = utcnow()
