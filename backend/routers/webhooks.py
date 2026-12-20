@@ -624,7 +624,35 @@ async def _get_or_open_session(
         if not existing:
             raise
         return existing
+    await _close_superseded_sessions(db, session_key, source, user_id, media_id)
     return session
+
+
+async def _close_superseded_sessions(
+    db: AsyncSession,
+    session_key: str,
+    source: str,
+    user_id: int,
+    media_id: int,
+) -> None:
+    """A new session replaces any older one for the same title from the same
+    source, which a player that never sent its stop leaves behind (#655).
+
+    Limited to keys of the same kind ("jellyfin:1:" and "jellyfin:scrobble:1:"
+    stay apart): _duplicated_by_full_connection relies on the full connection's
+    session surviving its scrobble-only twin (#312).
+    """
+    parts = session_key.split(":")
+    prefix = ":".join(parts[:3 if parts[1:2] == ["scrobble"] else 2]) + ":"
+    await db.execute(
+        delete(PlaybackSession).where(
+            PlaybackSession.user_id == user_id,
+            PlaybackSession.media_id == media_id,
+            PlaybackSession.source == source,
+            PlaybackSession.session_key != session_key,
+            PlaybackSession.session_key.startswith(prefix, autoescape=True),
+        )
+    )
 
 
 async def _push_stop_progress(db: AsyncSession, user_id: int, media_ids: list[int]) -> None:
@@ -884,6 +912,18 @@ async def _handle_unwatch_toggle(db: AsyncSession, user_id: int, media: Media) -
 
 # ── Jellyfin ───────────────────────────────────────────────────────────────────
 
+def _payload_user(payload: dict) -> dict:
+    """The top-level "User" object of a webhook payload, else {}.
+
+    Emby's Webhooks plugin names the user only there ("User": {"Name", "Id"});
+    its Session carries no UserId. Without reading it the other-user check
+    (#405) never fired for Emby, and every household member's plays landed on
+    the connection's account. Only a fallback - an explicit UserId/UserName
+    (Jellyfin) keeps priority."""
+    user = payload.get("User")
+    return user if isinstance(user, dict) else {}
+
+
 def parse_jellyfin_payload(payload: dict) -> dict | None:
     # Emby doesn't send NotificationType at all - its webhooks report the event
     # under "Event" (dotted, lowercase names like "playback.stop"), which the
@@ -947,8 +987,8 @@ def parse_jellyfin_payload(payload: dict) -> dict | None:
             "runtime_ticks": runtime_ticks or None,
             "is_paused": bool(play_state.get("IsPaused", False)),
             "session_id": session.get("Id") or session.get("PlaySessionId"),
-            "username": session.get("UserName") or payload.get("NotificationUsername", ""),
-            "server_user_id": session.get("UserId") or payload.get("UserId"),
+            "username": session.get("UserName") or payload.get("NotificationUsername") or _payload_user(payload).get("Name") or "",
+            "server_user_id": session.get("UserId") or payload.get("UserId") or _payload_user(payload).get("Id"),
             "quality": quality,
             # Authoritative "finished the item" signal for a stop event - trusted
             # over the computed position ratio above, which the auto-play race
@@ -999,8 +1039,8 @@ def parse_jellyfin_payload(payload: dict) -> dict | None:
         "runtime_ticks": runtime_ticks or None,
         "is_paused": bool(payload.get("IsPaused", False)),
         "session_id": payload.get("PlaySessionId") or payload.get("DeviceId"),
-        "username": payload.get("UserName") or payload.get("NotificationUsername", ""),
-        "server_user_id": payload.get("UserId"),
+        "username": payload.get("UserName") or payload.get("NotificationUsername") or _payload_user(payload).get("Name") or "",
+        "server_user_id": payload.get("UserId") or _payload_user(payload).get("Id"),
         "quality": {},
         # Only present on UserDataSaved events (manual watched/unwatched toggle,
         # rating change, favorite, etc. all raise this same notification type).
@@ -2169,6 +2209,20 @@ async def emby_webhook_connection(
 
 # ── Plex ───────────────────────────────────────────────────────────────────────
 
+async def _plex_section_excluded(db: AsyncSession, conn, data: dict) -> bool:
+    """True when the connection has explicit "Libraries to sync" selected and the
+    event's library section is not one of them. No selection means every library
+    is allowed, and an event without a section id cannot be judged (#631)."""
+    section_id = data.get("library_section_id")
+    if not section_id or conn is None:
+        return False
+    sel_result = await db.execute(
+        select(PlexLibrarySelection).where(PlexLibrarySelection.connection_id == conn.id)
+    )
+    selected_keys = {row.library_key for row in sel_result.scalars().all()}
+    return bool(selected_keys) and str(section_id) not in selected_keys
+
+
 def parse_plex_payload(payload: dict) -> dict | None:
     event = payload.get("event", "")
     metadata = payload.get("Metadata") or {}
@@ -2926,6 +2980,11 @@ async def _handle_plex_webhook(request: Request, db: AsyncSession, api_key: str,
 
     session_key = f"plex:{user.id}:{data['session_key']}"
 
+    # Playback, watched and rating events honour "Libraries to sync" the same
+    # way library.new/library.update do (#631).
+    if event.startswith("media.") and await _plex_section_excluded(db, conn, data):
+        return {"status": "ignored", "reason": f"library section {data.get('library_section_id')} not in sync selection"}
+
     if event in ("media.play", "media.resume", "media.pause", "media.stop", "media.scrobble", "media.rate"):
         if _is_duplicate_webhook_delivery(f"{session_key}:{event}"):
             return {"status": "ignored", "reason": "duplicate webhook delivery"}
@@ -3474,6 +3533,33 @@ def parse_kodi_payload(payload: dict) -> dict | None:
     }
 
 
+def _prefer_owned(candidate_ids: list[int], owned_ids: set[int]) -> int | None:
+    """From same-title candidates in rank order, the first one the user owns,
+    else simply the first (#597)."""
+    for candidate in candidate_ids:
+        if candidate in owned_ids:
+            return candidate
+    return candidate_ids[0] if candidate_ids else None
+
+
+async def _users_owned_show_ids(db: AsyncSession, user_id: int | None, show_ids: list[int]) -> set[int]:
+    """Which of these shows the user has collected or watched an episode of."""
+    if user_id is None or not show_ids:
+        return set()
+    collected = (
+        select(Media.show_id)
+        .join(Collection, Collection.media_id == Media.id)
+        .where(Collection.user_id == user_id, Media.show_id.in_(show_ids))
+    )
+    watched = (
+        select(Media.show_id)
+        .join(WatchEvent, WatchEvent.media_id == Media.id)
+        .where(WatchEvent.user_id == user_id, Media.show_id.in_(show_ids))
+    )
+    result = await db.execute(collected.union(watched))
+    return {row[0] for row in result.all()}
+
+
 def _kodi_episode_matches(media: Media, data: dict, show: Show | None) -> bool:
     """Is a tmdb_id hit really the episode Kodi is playing?"""
     if show is not None and media.show_id is not None and media.show_id != show.id:
@@ -3508,15 +3594,29 @@ async def find_or_create_media_kodi(
                 pass
 
         if not series_tmdb_id and data.get("series_name"):
-            local = await db.execute(select(Show).where(Show.title.ilike(data["series_name"])))
-            local_show = local.scalars().first()
-            if local_show:
-                series_tmdb_id = local_show.tmdb_id
+            local = await db.execute(select(Show).where(Show.title.ilike(data["series_name"])).order_by(Show.id))
+            local_shows = local.scalars().all()
+            if local_shows:
+                # Same-titled shows (an anime and its live-action remake) are
+                # told apart by which one the user actually has (#597).
+                owned = await _users_owned_show_ids(db, user_id, [sh.id for sh in local_shows])
+                chosen_id = _prefer_owned([sh.id for sh in local_shows], owned)
+                series_tmdb_id = next(sh.tmdb_id for sh in local_shows if sh.id == chosen_id)
             else:
                 try:
                     res = await tmdb.search_shows(data["series_name"], api_key=api_key)
-                    if res.get("results"):
-                        series_tmdb_id = res["results"][0]["id"]
+                    results = res.get("results") or []
+                    if results:
+                        # A title-only search is a guess: when one of the hits
+                        # is a show the user already owns, that is the one
+                        # (#597). The title may differ from Kodi's ("Isekai
+                        # Izakaya" vs its full TMDB name), so ids decide.
+                        hit_ids = [r["id"] for r in results]
+                        owned_rows = await db.execute(select(Show.id, Show.tmdb_id).where(Show.tmdb_id.in_(hit_ids)))
+                        by_tmdb = {tmdb_id: show_id for show_id, tmdb_id in owned_rows.all()}
+                        owned_show_ids = await _users_owned_show_ids(db, user_id, list(by_tmdb.values()))
+                        owned_tmdb = {t for t, sid in by_tmdb.items() if sid in owned_show_ids}
+                        series_tmdb_id = _prefer_owned(hit_ids, owned_tmdb)
                 except Exception:
                     pass
 

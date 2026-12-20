@@ -39,7 +39,7 @@ from core.backup import restore_backup
 from core.setup_token import verify_setup_token, discard_setup_token
 from core.nuvio import NuvioAPIError, parse_profile_id
 import schemas
-from dependencies import get_current_user, oauth2_scheme, DEVICE_TOKEN_TYPE
+from dependencies import get_current_user, oauth2_scheme, DEVICE_TOKEN_SCOPES, DEVICE_TOKEN_TYPE
 from sqlalchemy.orm import selectinload
 from fastapi import File, UploadFile
 from core.timeutil import utcnow
@@ -1593,7 +1593,9 @@ async def get_connection_status(
     rdr_status, snr_status, trakt_status, simkl_status, wetrakr_status, mdblist_status, *ms_statuses = await asyncio.gather(
         check_radarr(), check_sonarr(), check_trakt(), check_simkl(), check_wetrakr(), check_mdblist(), *media_server_tasks
     )
-    if any(conn.type in ("nuvio", "stremio") for conn in media_server_conns):
+    # Nuvio and Arvio rotate a single-use refresh token during the check;
+    # Stremio updates the account id/name. Persist all of them.
+    if any(conn.type in ("nuvio", "arvio", "stremio") for conn in media_server_conns):
         await db.commit()
 
     return {"radarr": rdr_status, "sonarr": snr_status, "trakt": trakt_status, "simkl": simkl_status, "wetrakr": wetrakr_status, "mdblist": mdblist_status, "connections": ms_statuses}
@@ -1774,11 +1776,12 @@ async def verify_2fa_login(
 # --- OAuth 2.0 Device Authorization Grant (RFC 8628), #331 -------------------
 #
 # Lets third-party clients (e.g. the Umbrella Kodi add-on) obtain a
-# write-scoped access token without ever handling the user's password: the
+# read- or write-scoped access token without ever handling the user's password: the
 # client shows a short code, the user approves it from any logged-in browser
 # (so 2FA works untouched), and each grant is independently revocable from
 # Connected Apps. The resulting token is scope-limited - dependencies.py
-# rejects it on every account/security endpoint (see DEVICE_TOKEN_TYPE).
+# rejects it on every account/security endpoint (see DEVICE_TOKEN_TYPE), and
+# a "read" token additionally on every non-GET/HEAD/OPTIONS request.
 #
 # All timestamps here are naive UTC (utcnow), matching the
 # oauth_device_grants columns, so comparisons never mix aware/naive.
@@ -1787,7 +1790,7 @@ DEVICE_CODE_TTL = timedelta(minutes=15)
 DEVICE_ACCESS_TOKEN_TTL = timedelta(hours=24)
 DEVICE_POLL_INTERVAL = 5
 DEVICE_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:device_code"
-SUPPORTED_DEVICE_SCOPES = {"write"}
+SUPPORTED_DEVICE_SCOPES = set(DEVICE_TOKEN_SCOPES)
 # Crockford-ish alphabet: no 0/O/1/I/L to keep the code unambiguous on a TV.
 _USER_CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 

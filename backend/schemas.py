@@ -554,6 +554,13 @@ class PublicProfileResponse(BaseModel):
     following: list[dict] = []
     is_following: bool = False
 
+    # A profile row created by saving a single setting (e.g. the metadata
+    # language or an avatar) has NULL genre lists; same guard as UserProfileResponse.
+    @field_validator('movie_genres', 'show_genres', mode='before')
+    @classmethod
+    def _none_to_list(cls, v: object) -> list:
+        return v if v is not None else []
+
 
 class GlobalSettings(BaseModel):
     tmdb_api_key           : Optional[str] = None

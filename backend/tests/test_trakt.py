@@ -1690,3 +1690,48 @@ class TraktSecretlessAuthTests(unittest.IsolatedAsyncioTestCase):
         trakt_router._require_trakt_config(SimpleNamespace(trakt_client_id="cid", trakt_client_secret=None))
         with self.assertRaises(HTTPException):
             trakt_router._require_trakt_config(SimpleNamespace(trakt_client_id=None, trakt_client_secret="sec"))
+
+
+class TraktAuthHostTests(unittest.IsolatedAsyncioTestCase):
+    """Trakt enforces auth.trakt.tv for login flows from 2027-02-01
+    (trakt/trakt-api discussion #1031); data calls stay on api.trakt.tv."""
+
+    async def _urls(self, call, response=None) -> list[str]:
+        urls: list[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            urls.append(str(request.url))
+            return httpx.Response(200, json=response or {})
+
+        transport = httpx.MockTransport(handler)
+        with patch.object(
+            trakt.httpx, "AsyncClient",
+            side_effect=lambda **kwargs: _REAL_ASYNC_CLIENT(transport=transport, **kwargs),
+        ):
+            await call()
+        return urls
+
+    async def test_sign_in_calls_use_auth_host(self) -> None:
+        tokens = {"access_token": "a", "refresh_token": "r2"}
+        self.assertEqual(
+            await self._urls(lambda: trakt.start_device_auth("cid")),
+            ["https://auth.trakt.tv/oauth/device/code"],
+        )
+        self.assertEqual(
+            await self._urls(lambda: trakt.poll_device_token("cid", None, "dev-code"), response=tokens),
+            ["https://auth.trakt.tv/oauth/device/token"],
+        )
+        self.assertEqual(
+            await self._urls(lambda: trakt.refresh_access_token("cid", None, "rt"), response=tokens),
+            ["https://auth.trakt.tv/oauth/token"],
+        )
+        self.assertEqual(
+            await self._urls(lambda: trakt.revoke_token("cid", None, "at")),
+            ["https://auth.trakt.tv/oauth/revoke"],
+        )
+
+    async def test_data_calls_stay_on_api_host(self) -> None:
+        self.assertEqual(
+            await self._urls(lambda: trakt.validate_token("cid", "at")),
+            ["https://api.trakt.tv/users/me"],
+        )
