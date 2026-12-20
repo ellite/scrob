@@ -46,8 +46,8 @@ class ComputeNextEpisodeTests(unittest.TestCase):
 
 
 class LastWatchedPerShowStmtTests(unittest.TestCase):
-    """Next Up's position per show is picked in SQL; by_recent only changes the
-    ordering DISTINCT ON uses to pick the row."""
+    """Next Up's position per show is picked in SQL; by_recent skips specials
+    and orders regular episodes by watch time."""
 
     @staticmethod
     def order_by(by_recent):
@@ -70,6 +70,15 @@ class LastWatchedPerShowStmtTests(unittest.TestCase):
             "media.show_id, watch_events.watched_at DESC NULLS LAST, "
             "media.season_number DESC, media.episode_number DESC",
         )
+
+    def test_by_recent_excludes_specials_before_picking_the_latest_episode(self):
+        from sqlalchemy.dialects import postgresql
+
+        for by_recent in (False, True):
+            sql = str(_last_watched_per_show_stmt([], by_recent).compile(
+                dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True},
+            ))
+            self.assertEqual("media.season_number != 0" in sql, by_recent)
 
     def test_both_modes_keep_one_row_per_show_and_skip_unknown_positions(self):
         from sqlalchemy.dialects import postgresql

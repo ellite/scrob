@@ -1073,6 +1073,8 @@ def _last_watched_per_show_stmt(watch_filters: list, by_recent: bool = False):
     is timestamped, because NULL watched_at sorts last)."""
     ordering = [Media.show_id]
     if by_recent:
+        # A recently watched special would otherwise restart Next Up at S1E1.
+        watch_filters = [*watch_filters, Media.season_number != 0]
         ordering.append(WatchEvent.watched_at.desc().nulls_last())
     ordering += [desc(Media.season_number), desc(Media.episode_number)]
     return (
