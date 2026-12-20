@@ -809,6 +809,60 @@ class StremioSyncTests(unittest.IsolatedAsyncioTestCase):
             "2026-01-01T00:00:00Z",
         )
 
+    async def test_push_only_advances_stremio_last_watched(self) -> None:
+        content_id = "tt0133093"
+        video_id = f"{content_id}:1:2"
+        remote_date = "2026-12-17T23:00:00.123456-06:00"
+        older_ms = int(datetime(2026, 12, 18, 4, tzinfo=timezone.utc).timestamp() * 1000)
+        newer_ms = int(datetime(2026, 12, 18, 6, tzinfo=timezone.utc).timestamp() * 1000)
+        for content_type, is_progress in [("movie", False), ("series", False), ("series", True)]:
+            for timestamp, expected in [
+                (older_ms, remote_date),
+                (newer_ms, "2026-12-18T06:00:00Z"),
+            ]:
+                with self.subTest(content_type=content_type, progress=is_progress, timestamp=timestamp):
+                    connection = SimpleNamespace(
+                        id=49,
+                        token="auth-key",
+                        push_collection=False,
+                        push_watched=not is_progress,
+                        push_playback=is_progress,
+                        stremio_pushed_library_ids=None,
+                    )
+                    record = {
+                        "content_id": content_id,
+                        "content_type": content_type,
+                        "season": 1,
+                        "episode": 2,
+                        "watched_at": timestamp,
+                        "last_watched": timestamp,
+                        "position": 120_000,
+                        "duration": 600_000,
+                    }
+                    remote = {"_id": content_id, "state": {"lastWatched": remote_date}}
+                    metadata = {content_id: {"videos": [{"id": video_id}]}}
+                    datastore_put = AsyncMock()
+                    builder = "_build_nuvio_progress_items" if is_progress else "_build_nuvio_watched_items"
+                    with (
+                        patch(f"routers.sync.{builder}", AsyncMock(return_value=[record])),
+                        patch("routers.sync._stremio_series_metadata", AsyncMock(return_value=metadata)),
+                        patch.object(stremio, "datastore_get", AsyncMock(return_value=[remote])),
+                        patch.object(stremio, "datastore_put", datastore_put),
+                    ):
+                        await _push_stremio_connection(
+                            SimpleNamespace(), connection, 7, api_key="tmdb-key",
+                        )
+
+                    state = datastore_put.await_args.args[1][0]["state"]
+                    self.assertEqual(state["lastWatched"], expected)
+                    if is_progress:
+                        self.assertEqual(state["timeOffset"], 120_000)
+                        self.assertEqual(state["video_id"], video_id)
+                    elif content_type == "movie":
+                        self.assertEqual(state["timesWatched"], 1)
+                    else:
+                        self.assertEqual(stremio.decode_watched_bitfield(state["watched"], [video_id]), {video_id})
+
     async def test_progress_without_collection_creates_temporary_item(self) -> None:
         connection = SimpleNamespace(
             id=48,
