@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, patch
 os.environ.setdefault("SECRET_KEY", "test-secret")
 os.environ.setdefault("DATABASE_URL", "postgresql+asyncpg://test:test@localhost/test")
 
-from routers.history import _refresh_next_episode_air_dates, _attach_show_last_watched, _compute_next_episode, _filter_completed_next_up, _group_last_watched, _has_aired, _has_confirmed_air_date, _next_up_needs_live_fetch, _progress_percentages, _remaining_episode_stats, _stream_next_up_refresh, _next_episode_candidates_stmt, _last_watched_per_show_stmt, _next_up_gap_show_ids, _snapshot_says_unaired
+from routers.history import _refresh_next_episode_air_dates, _attach_show_last_watched, _compute_next_episode, _filter_completed_next_up, _group_last_watched, _has_aired, _has_confirmed_air_date, _next_up_needs_live_fetch, _progress_percentages, _remaining_episode_stats, _stream_next_up_refresh, _next_episode_candidates_stmt, _last_watched_per_show_stmt, _next_up_gap_show_ids, _snapshot_says_unaired, _is_next_up_listable
 from core.rewatch import capped_season_episode_counts
 
 
@@ -43,6 +43,29 @@ class ComputeNextEpisodeTests(unittest.TestCase):
     def test_specials_season_zero_is_never_returned_and_never_used_as_current(self):
         seasons = [{"season_number": 0, "episode_count": 5}, {"season_number": 1, "episode_count": 12}]
         self.assertEqual(_compute_next_episode(seasons, 0, 3), (1, 1))
+
+
+class NextUpListableTests(unittest.TestCase):
+    """#633: "Show hidden" must not let unaired episodes through."""
+
+    TODAY = date(2026, 12, 20)
+
+    def listable(self, release_date, include_hidden, hidden=frozenset(), dropped=frozenset()):
+        media = SimpleNamespace(
+            show_id=1, show=None, release_date=release_date, season_number=1, episode_number=2
+        )
+        return _is_next_up_listable(media, include_hidden, hidden, dropped, self.TODAY)
+
+    def test_future_and_undated_episodes_are_excluded_either_way(self):
+        for include_hidden in (False, True):
+            self.assertFalse(self.listable("2026-12-21", include_hidden))
+            self.assertFalse(self.listable(None, include_hidden))
+
+    def test_include_hidden_only_lifts_the_hidden_and_dropped_filters(self):
+        for filters in ({"hidden": {1}}, {"dropped": {1}}):
+            self.assertFalse(self.listable("2026-12-01", False, **filters))
+            self.assertTrue(self.listable("2026-12-01", True, **filters))
+            self.assertFalse(self.listable("2026-12-21", True, **filters))
 
 
 class LastWatchedPerShowStmtTests(unittest.TestCase):
