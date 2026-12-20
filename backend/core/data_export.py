@@ -240,6 +240,35 @@ async def build_collection(db: AsyncSession, user_id: int) -> dict[str, list[dic
     return out
 
 
+# ── Dropped shows / movies ────────────────────────────────────────────
+
+async def build_dropped(db: AsyncSession, settings: UserSettings | None) -> dict[str, list[dict]]:
+    """UserSettings.dropped_shows / dropped_movies hold local Show.id / Media.id
+    values, which mean nothing on another instance, so they're written out
+    keyed by TMDB id like every other category. Drop order is kept (the
+    Dropped page lists newest-drop-first from it)."""
+    out: dict[str, list[dict]] = {"shows": [], "movies": []}
+    if settings is None:
+        return out
+
+    show_ids = [i for i in (settings.dropped_shows or []) if isinstance(i, int)]
+    shows_by_id = await _shows_by_id(db, set(show_ids))
+    for show_id in show_ids:
+        show = shows_by_id.get(show_id)
+        if show:
+            out["shows"].append({"show": _show_dict(show.tmdb_id, show.title, show.first_air_date, show.tvdb_id)})
+
+    movie_ids = [i for i in (settings.dropped_movies or []) if isinstance(i, int)]
+    if movie_ids:
+        result = await db.execute(select(Media).where(Media.id.in_(set(movie_ids)), Media.media_type == MediaType.movie))
+        movies_by_id = {m.id: m for m in result.scalars().all()}
+        for media_id in movie_ids:
+            media = movies_by_id.get(media_id)
+            if media and media.tmdb_id:
+                out["movies"].append({"movie": _movie_dict(media)})
+    return out
+
+
 # ── Lists (watchlist + custom) ───────────────────────────────────────────
 
 async def build_lists(db: AsyncSession, user_id: int) -> tuple[list[dict], list[dict], dict[str, list[dict]]]:
@@ -435,6 +464,7 @@ async def build_export_zip(
     display_name = profile.display_name if profile and profile.display_name else user.username
 
     history = await build_history(db, user.id) if include_watched else []
+    dropped = await build_dropped(db, settings) if include_watched else {"shows": [], "movies": []}
     ratings = await build_ratings(db, user.id) if include_ratings else {"movies": [], "shows": [], "seasons": [], "episodes": []}
     collection = await build_collection(db, user.id) if include_collection else {"movies": [], "episodes": []}
     watchlist_items, lists_meta, list_items_by_slug = await build_lists(db, user.id) if include_lists else ([], [], {})
@@ -457,6 +487,9 @@ async def build_export_zip(
                 write_json(f"watched-history-{i}.json", chunk)
             if not history:
                 write_json("watched-history-1.json", [])
+            # Not part of Trakt's export layout, hence the scrob- prefix.
+            write_json("scrob-dropped-shows.json", dropped["shows"])
+            write_json("scrob-dropped-movies.json", dropped["movies"])
 
         if include_ratings:
             write_json("ratings-movies.json", ratings["movies"])

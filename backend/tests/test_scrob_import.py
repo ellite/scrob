@@ -13,8 +13,10 @@ from fastapi import HTTPException
 os.environ.setdefault("SECRET_KEY", "test-secret")
 os.environ.setdefault("DATABASE_URL", "postgresql+asyncpg://test:test@localhost/test")
 
-from core import scrob_import
+from core import data_export, scrob_import
 from core.scrob_import import apply_scrob_import, parse_scrob_export, ScrobImportData
+from models.base import MediaType
+from models.users import UserSettings
 from routers import trakt as trakt_router
 from routers import export as export_router
 
@@ -365,6 +367,77 @@ class ConnectionsImportTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(settings.trakt_client_id, "already-set")
         self.assertEqual(settings.mdblist_api_key, "imported-mdblist")
+
+
+class DroppedRoundTripTests(unittest.IsolatedAsyncioTestCase):
+    """Dropped shows/movies are stored as local row ids in UserSettings, so a
+    backup has to carry them by TMDB id and the restore has to map them back
+    onto whatever rows the target instance has (#370)."""
+
+    async def _export(self, settings: UserSettings) -> bytes:
+        user = SimpleNamespace(id=1, username="alice", api_key="k", created_at=datetime(2026, 1, 1))
+        shows = [
+            SimpleNamespace(id=8, tmdb_id=1396, tvdb_id=81189, title="Breaking Bad", first_air_date="2008-01-20"),
+            SimpleNamespace(id=9, tmdb_id=1399, tvdb_id=121361, title="Game of Thrones", first_air_date="2011-04-17"),
+            # TheTVDB-only show: written with its TVDB id, but nothing on import can resolve it yet.
+            SimpleNamespace(id=6, tmdb_id=None, tvdb_id=83214, title="Tatort", first_air_date="1970-11-29"),
+        ]
+        movies = [
+            SimpleNamespace(id=3, tmdb_id=550, title="Fight Club", release_date="1999-10-15", media_type=MediaType.movie),
+            SimpleNamespace(id=4, tmdb_id=603, title="The Matrix", release_date="1999-03-30", media_type=MediaType.movie),
+        ]
+        # execute() order: UserProfileData, watch history rows, dropped Show rows, dropped movie Media rows
+        db = _FakeSession([[None], [], shows, movies])
+
+        return await data_export.build_export_zip(
+            db, user, settings,
+            include_watched=True, include_ratings=False, include_collection=False,
+            include_lists=False, include_comments=False,
+        )
+
+    async def test_dropped_shows_and_movies_survive_export_and_import(self) -> None:
+        # Show 7 no longer exists locally; it must not break the export.
+        data = parse_scrob_export(await self._export(UserSettings(dropped_shows=[9, 7, 8, 6], dropped_movies=[4, 3])))
+
+        # Drop order, not row order.
+        self.assertEqual(data.dropped_shows, [
+            {"show": {"title": "Game of Thrones", "year": 2011, "ids": {"tmdb": 1399, "tvdb": 121361}}},
+            {"show": {"title": "Breaking Bad", "year": 2008, "ids": {"tmdb": 1396, "tvdb": 81189}}},
+            {"show": {"title": "Tatort", "year": 1970, "ids": {"tmdb": None, "tvdb": 83214}}},
+        ])
+        self.assertEqual(data.dropped_movies, [
+            {"movie": {"title": "The Matrix", "year": 1999, "ids": {"tmdb": 603}}},
+            {"movie": {"title": "Fight Club", "year": 1999, "ids": {"tmdb": 550}}},
+        ])
+
+        # Restore into another instance, where the same titles get different local ids.
+        target = UserSettings(user_id=2, dropped_shows=[50], dropped_movies=[])
+        # execute() order: total_items update, dropped-shows settings, dropped-movies settings, final update
+        db = _FakeSession([[], [target], [target], []])
+        get_show = AsyncMock(side_effect=[SimpleNamespace(id=77), SimpleNamespace(id=60)])
+        get_movie = AsyncMock(side_effect=[SimpleNamespace(id=88), SimpleNamespace(id=81)])
+        with patch.object(scrob_import, "load_existing_watch_times", AsyncMock(return_value={})), \
+                patch.object(scrob_import, "get_dedup_window_minutes", AsyncMock(return_value=0)), \
+                patch.object(trakt_router, "_get_or_create_show", get_show), \
+                patch.object(trakt_router, "_get_or_create_movie_media", get_movie):
+            stats = await apply_scrob_import(
+                db, job_id=1, user_id=2, data=data, api_key=None,
+                **{**_EMPTY_INCLUDE, "include_watched": True},
+            )
+
+        self.assertEqual((stats["errors"], stats["skipped"]), (0, 1))
+        self.assertEqual([c.args[1:3] for c in get_show.await_args_list], [(1399, "Game of Thrones"), (1396, "Breaking Bad")])
+        self.assertEqual([c.args[1:3] for c in get_movie.await_args_list], [(603, "The Matrix"), (550, "Fight Club")])
+        # Appended in drop order, so the Dropped page keeps its newest-first order.
+        self.assertEqual(target.dropped_shows, [50, 77, 60])
+        self.assertEqual(target.dropped_movies, [88, 81])
+
+    async def test_nothing_dropped_writes_empty_files(self) -> None:
+        payload = await self._export(UserSettings(dropped_shows=[], dropped_movies=[]))
+
+        with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+            self.assertEqual(json.loads(archive.read("scrob-dropped-shows.json")), [])
+            self.assertEqual(json.loads(archive.read("scrob-dropped-movies.json")), [])
 
 
 class ImportEndpointValidationTests(unittest.IsolatedAsyncioTestCase):
