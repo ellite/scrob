@@ -186,6 +186,12 @@ class SharedClientTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(len(requests), 3)
 
+    async def test_lifespan_client_negotiates_http2(self) -> None:
+        # Built for real (no mock) so a missing h2 package fails here instead
+        # of at app startup.
+        tmdb.init_client()
+        self.assertTrue(tmdb._client._transport._pool._http2)
+
 
 class StaleWhileRevalidateTests(unittest.IsolatedAsyncioTestCase):
     """An expired entry is served at once and refreshed in the background, one
