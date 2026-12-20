@@ -1150,6 +1150,27 @@ def _has_aired(release_date: str | None, today: date) -> bool:
     return not release_date or release_date <= today.isoformat()
 
 
+def _show_in_next_up(m, include_hidden: bool, hidden_set: set, dropped_show_ids: set, today: date) -> bool:
+    """Whether a next-episode candidate belongs on Next Up.
+
+    include_hidden only bypasses the hidden/dropped check (the Next Up page asks
+    for hidden shows so it can toggle them client-side); it must never bypass
+    the air-date checks, or unaired episodes leak onto the page (#633).
+    """
+    if not include_hidden and (m.show_id in hidden_set or m.show_id in dropped_show_ids):
+        return False
+    # Don't surface an episode that hasn't aired yet — the immediately-next
+    # episode for the show, not a later one, so we simply show nothing for
+    # this show until it airs rather than skipping ahead. An episode with
+    # no air date at all (a renewal placeholder TMDB hasn't dated yet) is
+    # treated the same as "not aired" here, not "assume it's fine" (#111).
+    if not _has_confirmed_air_date(m.release_date, today):
+        return False
+    # A stored date that already passed can be stale: TMDB may since have
+    # delayed the episode, which the show's next_episode_to_air reveals (#599).
+    return not _snapshot_says_unaired(m.show, m.season_number, m.episode_number, today)
+
+
 def _has_confirmed_air_date(release_date: str | None, today: date) -> bool:
     """True only if release_date is set AND on or before today.
 
@@ -1182,26 +1203,6 @@ def _snapshot_says_unaired(show, season: int | None, episode: int | None, today:
     if not air_date or nxt_season is None or nxt_episode is None or air_date <= today.isoformat():
         return False
     return (season, episode) >= (nxt_season, nxt_episode)
-
-
-def _is_next_up_listable(media, include_hidden: bool, hidden_ids: set, dropped_ids: set, today: date) -> bool:
-    """Whether a next-episode candidate belongs in Next Up.
-
-    include_hidden only lifts the hidden/dropped filter. The air date checks
-    always apply (#633).
-    """
-    if not include_hidden and (media.show_id in hidden_ids or media.show_id in dropped_ids):
-        return False
-    # Don't surface an episode that hasn't aired yet - the immediately-next
-    # episode for the show, not a later one, so we simply show nothing for
-    # this show until it airs rather than skipping ahead. An episode with no
-    # air date at all (a renewal placeholder TMDB hasn't dated yet) is treated
-    # the same as "not aired", not "assume it's fine" (#111).
-    if not _has_confirmed_air_date(media.release_date, today):
-        return False
-    # A stored date that already passed can be stale: TMDB may since have
-    # delayed the episode, which the show's next_episode_to_air reveals (#599).
-    return not _snapshot_says_unaired(media.show, media.season_number, media.episode_number, today)
 
 
 class _NextUpEpisodeNotOnTmdb(Exception):
@@ -1858,7 +1859,7 @@ async def get_next_up(
     )
     next_up = [
         m for m in next_per_show.values()
-        if _is_next_up_listable(m, include_hidden, hidden_set, dropped_show_ids, today)
+        if _show_in_next_up(m, include_hidden, hidden_set, dropped_show_ids, today)
     ]
     next_up.sort(key=lambda m: last_watched_at.get(m.show_id) or datetime.min, reverse=True)
     if limit is not None:

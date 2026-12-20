@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, patch
 os.environ.setdefault("SECRET_KEY", "test-secret")
 os.environ.setdefault("DATABASE_URL", "postgresql+asyncpg://test:test@localhost/test")
 
-from routers.history import _refresh_next_episode_air_dates, _attach_show_last_watched, _compute_next_episode, _filter_completed_next_up, _group_last_watched, _has_aired, _has_confirmed_air_date, _next_up_needs_live_fetch, _progress_percentages, _remaining_episode_stats, _stream_next_up_refresh, _next_episode_candidates_stmt, _last_watched_per_show_stmt, _next_up_gap_show_ids, _snapshot_says_unaired, _is_next_up_listable
+from routers.history import _refresh_next_episode_air_dates, _attach_show_last_watched, _compute_next_episode, _filter_completed_next_up, _group_last_watched, _has_aired, _has_confirmed_air_date, _next_up_needs_live_fetch, _progress_percentages, _remaining_episode_stats, _stream_next_up_refresh, _next_episode_candidates_stmt, _last_watched_per_show_stmt, _next_up_gap_show_ids, _snapshot_says_unaired, _show_in_next_up
 from core.rewatch import capped_season_episode_counts
 
 
@@ -43,29 +43,6 @@ class ComputeNextEpisodeTests(unittest.TestCase):
     def test_specials_season_zero_is_never_returned_and_never_used_as_current(self):
         seasons = [{"season_number": 0, "episode_count": 5}, {"season_number": 1, "episode_count": 12}]
         self.assertEqual(_compute_next_episode(seasons, 0, 3), (1, 1))
-
-
-class NextUpListableTests(unittest.TestCase):
-    """#633: "Show hidden" must not let unaired episodes through."""
-
-    TODAY = date(2026, 12, 20)
-
-    def listable(self, release_date, include_hidden, hidden=frozenset(), dropped=frozenset()):
-        media = SimpleNamespace(
-            show_id=1, show=None, release_date=release_date, season_number=1, episode_number=2
-        )
-        return _is_next_up_listable(media, include_hidden, hidden, dropped, self.TODAY)
-
-    def test_future_and_undated_episodes_are_excluded_either_way(self):
-        for include_hidden in (False, True):
-            self.assertFalse(self.listable("2026-12-21", include_hidden))
-            self.assertFalse(self.listable(None, include_hidden))
-
-    def test_include_hidden_only_lifts_the_hidden_and_dropped_filters(self):
-        for filters in ({"hidden": {1}}, {"dropped": {1}}):
-            self.assertFalse(self.listable("2026-12-01", False, **filters))
-            self.assertTrue(self.listable("2026-12-01", True, **filters))
-            self.assertFalse(self.listable("2026-12-21", True, **filters))
 
 
 class LastWatchedPerShowStmtTests(unittest.TestCase):
@@ -386,6 +363,41 @@ class SnapshotSaysUnairedTests(unittest.TestCase):
         # TVDB-shaped numbering must not be compared against TMDB positions.
         show = self._show({"season_number": 1, "episode_number": 1, "air_date": "2027-01-20"}, source="tvdb")
         self.assertFalse(_snapshot_says_unaired(show, 2, 1, self.TODAY))
+
+
+class ShowInNextUpTests(unittest.TestCase):
+    """#633: the Next Up page requests include_hidden=true, which used to
+    short-circuit the air-date checks (operator precedence), so future-dated
+    and undated episodes leaked onto the page but not the home widget."""
+
+    TODAY = date(2026, 12, 9)
+
+    def _m(self, show_id=1, release_date="2026-12-01", next_ep=None):
+        return SimpleNamespace(
+            show_id=show_id, release_date=release_date, season_number=2, episode_number=1,
+            show=SimpleNamespace(tmdb_data={"next_episode_to_air": next_ep}),
+        )
+
+    def test_aired_episode_is_shown_with_and_without_include_hidden(self):
+        for include_hidden in (False, True):
+            self.assertTrue(_show_in_next_up(self._m(), include_hidden, set(), set(), self.TODAY))
+
+    def test_future_and_undated_episodes_are_excluded_even_with_include_hidden(self):
+        for include_hidden in (False, True):
+            self.assertFalse(_show_in_next_up(self._m(release_date="2027-01-20"), include_hidden, set(), set(), self.TODAY))
+            self.assertFalse(_show_in_next_up(self._m(release_date=None), include_hidden, set(), set(), self.TODAY))
+
+    def test_stale_date_with_future_snapshot_is_excluded_even_with_include_hidden(self):
+        m = self._m(next_ep={"season_number": 2, "episode_number": 1, "air_date": "2027-01-20"})
+        for include_hidden in (False, True):
+            self.assertFalse(_show_in_next_up(m, include_hidden, set(), set(), self.TODAY))
+
+    def test_hidden_and_dropped_shows_only_appear_with_include_hidden(self):
+        m = self._m(show_id=7)
+        self.assertFalse(_show_in_next_up(m, False, {7}, set(), self.TODAY))
+        self.assertFalse(_show_in_next_up(m, False, set(), {7}, self.TODAY))
+        self.assertTrue(_show_in_next_up(m, True, {7}, set(), self.TODAY))
+        self.assertTrue(_show_in_next_up(m, True, set(), {7}, self.TODAY))
 
 
 if __name__ == "__main__":
