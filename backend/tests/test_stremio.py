@@ -809,6 +809,52 @@ class StremioSyncTests(unittest.IsolatedAsyncioTestCase):
             "2026-01-01T00:00:00Z",
         )
 
+    async def test_push_never_moves_last_watched_backwards(self) -> None:
+        connection = SimpleNamespace(
+            id=49,
+            token="auth-key",
+            push_collection=False,
+            push_watched=True,
+            push_playback=False,
+            stremio_pushed_library_ids=None,
+        )
+        remote_date = "2026-12-09T08:45:00.123456Z"
+        for watched_at, expected in (
+            (datetime(2026, 12, 2, tzinfo=timezone.utc), remote_date),
+            (datetime(2026, 12, 18, tzinfo=timezone.utc), "2026-12-18T00:00:00Z"),
+        ):
+            record = {
+                "content_id": "tt0133093",
+                "content_type": "movie",
+                "title": "The Matrix",
+                "watched_at": int(watched_at.timestamp() * 1000),
+            }
+            remote = {
+                "_id": "tt0133093",
+                "name": "The Matrix",
+                "type": "movie",
+                "state": {"lastWatched": remote_date},
+            }
+            datastore_put = AsyncMock()
+            with (
+                patch("routers.sync._build_nuvio_watched_items", AsyncMock(return_value=[record])),
+                patch("routers.sync._stremio_media_records", AsyncMock(return_value={10: record})),
+                patch("routers.sync._latest_watched_at", AsyncMock(return_value={10: record["watched_at"]})),
+                patch.object(stremio, "datastore_get", AsyncMock(return_value=[remote])),
+                patch.object(stremio, "datastore_put", datastore_put),
+            ):
+                await _push_stremio_connection(
+                    SimpleNamespace(),
+                    connection,
+                    7,
+                    api_key="tmdb-key",
+                    changed_media_ids={10},
+                    watch_overrides={10: True},
+                )
+
+            pushed = datastore_put.await_args.args[1][0]
+            self.assertEqual(pushed["state"]["lastWatched"], expected)
+
     async def test_progress_without_collection_creates_temporary_item(self) -> None:
         connection = SimpleNamespace(
             id=48,

@@ -5259,6 +5259,20 @@ def _stremio_epoch_ms(value: object) -> int | None:
     return int(parsed.timestamp() * 1000)
 
 
+def _stremio_advance_last_watched(state: dict, watched_at: str | None) -> None:
+    """Move a library item's lastWatched forward, never back (#654).
+
+    Stremio dates a newly watched episode with this field, so writing an older
+    play over it makes the next pull record that episode with the old date.
+    """
+    new_ms = _stremio_epoch_ms(watched_at)
+    if new_ms is None:
+        return
+    current_ms = _stremio_epoch_ms(state.get("lastWatched"))
+    if current_ms is None or new_ms > current_ms:
+        state["lastWatched"] = watched_at
+
+
 def _stremio_video_parts(video: dict) -> tuple[int, int] | None:
     try:
         return int(video["season"]), int(video["episode"])
@@ -6928,8 +6942,8 @@ async def _push_stremio_connection(
                 )
                 if not is_watched:
                     state["flaggedWatched"] = 0
-                if is_watched and watched_at is not None:
-                    state["lastWatched"] = watched_at
+                if is_watched:
+                    _stremio_advance_last_watched(state, watched_at)
             else:
                 videos = _stremio_videos(series_meta.get(content_id, {}))
                 video_ids = [str(video["id"]) for video in videos]
@@ -6956,8 +6970,8 @@ async def _push_stremio_connection(
                         watched_ids,
                         video_ids,
                     )
-                    if is_watched and watched_at is not None:
-                        state["lastWatched"] = watched_at
+                    if is_watched:
+                        _stremio_advance_last_watched(state, watched_at)
             candidate["state"] = state
             candidates[content_id] = candidate
 
@@ -6992,10 +7006,13 @@ async def _push_stremio_connection(
                 )
             last_watched_ms = record.get("last_watched")
             if last_watched_ms:
-                state["lastWatched"] = datetime.fromtimestamp(
-                    int(last_watched_ms) / 1000,
-                    tz=timezone.utc,
-                ).isoformat().replace("+00:00", "Z")
+                _stremio_advance_last_watched(
+                    state,
+                    datetime.fromtimestamp(
+                        int(last_watched_ms) / 1000,
+                        tz=timezone.utc,
+                    ).isoformat().replace("+00:00", "Z"),
+                )
             candidate["state"] = state
             candidates[content_id] = candidate
 

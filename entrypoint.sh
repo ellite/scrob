@@ -17,7 +17,8 @@ fi
 chown -R "$PUID:$PGID" /app/backend/data
 
 # Allow the unprivileged user to write to Docker's stdout/stderr
-chmod o+w /dev/stdout /dev/stderr
+# Not fatal: rootful Podman under systemd refuses this, and runs fine without it (#645)
+chmod o+w /dev/stdout /dev/stderr 2>/dev/null || true
 
 echo "Running database migrations..."
 cd /app/backend
