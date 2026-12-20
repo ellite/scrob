@@ -90,7 +90,8 @@ class LastWatchedPerShowStmtTests(unittest.TestCase):
         # one, and a show with no dates falls back to its furthest episode.
         self.assertEqual(
             self.order_by(True),
-            "media.show_id, watch_events.watched_at DESC NULLS LAST, "
+            "media.show_id, media.season_number = %(season_number_1)s, "
+            "watch_events.watched_at DESC NULLS LAST, "
             "media.season_number DESC, media.episode_number DESC",
         )
 

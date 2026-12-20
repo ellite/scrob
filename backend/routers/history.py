@@ -1070,9 +1070,12 @@ def _last_watched_per_show_stmt(watch_filters: list, by_recent: bool = False):
 
     By default the position is the furthest watched episode. With by_recent it
     is the most recently watched one (the furthest among ties, or when nothing
-    is timestamped, because NULL watched_at sorts last)."""
+    is timestamped, because NULL watched_at sorts last). A special only counts
+    as that position when nothing else of the show was watched: following one
+    would suggest S01E01 again (#640)."""
     ordering = [Media.show_id]
     if by_recent:
+        ordering.append(Media.season_number == 0)  # false sorts first
         ordering.append(WatchEvent.watched_at.desc().nulls_last())
     ordering += [desc(Media.season_number), desc(Media.episode_number)]
     return (
