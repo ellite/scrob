@@ -6663,6 +6663,17 @@ def _stremio_default_state() -> dict:
     }
 
 
+def _stremio_advance_last_watched(state: dict, watched_at_ms: int | None) -> None:
+    if watched_at_ms is None:
+        return
+    watched_at_ms = int(watched_at_ms)
+    previous_ms = _stremio_epoch_ms(state.get("lastWatched"))
+    if previous_ms is None or watched_at_ms > previous_ms:
+        state["lastWatched"] = datetime.fromtimestamp(
+            watched_at_ms / 1000, tz=timezone.utc,
+        ).isoformat().replace("+00:00", "Z")
+
+
 def _stremio_videos(meta: dict) -> list[dict]:
     # Watched bitfields index the videos in the order Cinemeta delivers them, which
     # differs per show (specials can come first, in the middle or last): never sort.
@@ -6909,15 +6920,6 @@ async def _push_stremio_connection(
                 )
             candidate = dict(base_item)
             state = {**_stremio_default_state(), **(candidate.get("state") or {})}
-            watched_at_ms = record.get("watched_at")
-            watched_at = (
-                datetime.fromtimestamp(
-                    int(watched_at_ms) / 1000,
-                    tz=timezone.utc,
-                ).isoformat().replace("+00:00", "Z")
-                if watched_at_ms is not None
-                else None
-            )
             season = record.get("season")
             episode = record.get("episode")
             if record.get("content_type") == "movie" or season is None or episode is None:
@@ -6928,8 +6930,8 @@ async def _push_stremio_connection(
                 )
                 if not is_watched:
                     state["flaggedWatched"] = 0
-                if is_watched and watched_at is not None:
-                    state["lastWatched"] = watched_at
+                if is_watched:
+                    _stremio_advance_last_watched(state, record.get("watched_at"))
             else:
                 videos = _stremio_videos(series_meta.get(content_id, {}))
                 video_ids = [str(video["id"]) for video in videos]
@@ -6956,8 +6958,8 @@ async def _push_stremio_connection(
                         watched_ids,
                         video_ids,
                     )
-                    if is_watched and watched_at is not None:
-                        state["lastWatched"] = watched_at
+                    if is_watched:
+                        _stremio_advance_last_watched(state, record.get("watched_at"))
             candidate["state"] = state
             candidates[content_id] = candidate
 
@@ -6992,10 +6994,7 @@ async def _push_stremio_connection(
                 )
             last_watched_ms = record.get("last_watched")
             if last_watched_ms:
-                state["lastWatched"] = datetime.fromtimestamp(
-                    int(last_watched_ms) / 1000,
-                    tz=timezone.utc,
-                ).isoformat().replace("+00:00", "Z")
+                _stremio_advance_last_watched(state, last_watched_ms)
             candidate["state"] = state
             candidates[content_id] = candidate
 
