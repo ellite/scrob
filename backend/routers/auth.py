@@ -494,6 +494,10 @@ async def _settings_response(settings: UserSettings, db: AsyncSession) -> schema
     # Same "all 4 fields set, user config first" rule as _effective_radarr/
     # _effective_sonarr in routers/media.py - inlined rather than imported to
     # avoid a routers.media <-> routers.auth cross-import.
+    data.request_provider = "seerr" if getattr(gs, "seerr_enabled", False) else "arr"
+    if data.request_provider == "seerr":
+        data.radarr_customize_on_add = False
+        data.sonarr_customize_on_add = False
     data.has_effective_radarr = bool(
         all([settings.radarr_url, settings.radarr_token, settings.radarr_root_folder, settings.radarr_quality_profile])
         or (gs and all([gs.radarr_url, gs.radarr_token, gs.radarr_root_folder, gs.radarr_quality_profile]))

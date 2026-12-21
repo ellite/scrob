@@ -15,6 +15,10 @@ const [settings, me, connections, scrobbleConnections, seasonOverrides, deviceGr
   api.sync.getSeasonOverrides(token!).catch(() => []),
   api.auth.deviceGrants(token!).catch(() => [] as DeviceGrant[]),
 ]);
+Astro.response.headers.set("Cache-Control", "no-store");
+const [globalSettings, users] = me.is_admin
+  ? await Promise.all([api.admin.getSettings(token!), api.admin.listUsers(token!)])
+  : [null, []];
 const fmtGrantDate = (v: string | null) =>
   v ? formatDate(v.endsWith("Z") ? v : v + "Z", { year: "numeric", month: "short", day: "numeric" }) : "—";
 const hasTmdbKey = settings.has_effective_tmdb_key;
@@ -1393,6 +1397,359 @@ const sonarrConfigured   = !!(settings.sonarr_url && settings.sonarr_token);
           <div class="space-y-3 mt-8">
             <h2 class="section-headline border-b border-zinc-800 pb-2">{m.conn_media_managers()}</h2>
 
+            <div
+              class="bg-zinc-900 border border-zinc-800 rounded-2xl overflow-hidden"
+              id="seerr-connection"
+            >
+              <div
+                role="button"
+                tabindex="0"
+                onkeydown="if (event.target === this && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); this.click(); }"
+                class="collapsible-header w-full text-left flex items-center justify-between px-6 py-4 hover:bg-zinc-900/40 cursor-pointer transition-colors select-none"
+                data-target="seerr-body"
+              >
+                <div class="flex items-center gap-4 pointer-events-none">
+                  <Fragment set:html={connectionIconHtml("seerr")} />
+                  <div class="flex flex-col gap-0.5">
+                    <span class="font-medium text-zinc-200">Seerr</span>
+                  </div>
+                </div>
+                <div class="flex items-center gap-2">
+                  {globalSettings && <button type="button" id="test-seerr-settings" onclick="event.stopPropagation()" class="text-sm bg-zinc-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700 px-3 py-1.5 rounded-lg transition-colors cursor-pointer disabled:opacity-50">{m.admin_test_fetch()}</button>}
+                  <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    fill="none"
+                    viewBox="0 0 24 24"
+                    stroke-width="2"
+                    stroke="currentColor"
+                    class="collapsible-chevron w-4 h-4 text-zinc-500 transition-transform pointer-events-none ml-1 shrink-0"
+                  >
+                    <path
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      d="M19.5 8.25l-7.5 7.5-7.5-7.5"
+                    />
+                  </svg>
+                </div>
+              </div>
+              <div id="seerr-body" class="border-t border-zinc-800 hidden">
+                <div id="seerr-settings">
+                  {globalSettings ? (
+                    <>
+                      <div class="grid md:grid-cols-2 gap-8 px-6 py-6">
+                        <div class="space-y-4">
+                          <div class="space-y-4">
+                            <label class="block space-y-2">
+                              <span class="block text-sm font-medium text-zinc-400">
+                                {m.admin_seerr_url()}
+                              </span>
+                              <input
+                                type="url"
+                                name="seerr_url"
+                                value={globalSettings.seerr_url ?? ""}
+                                placeholder="http://seerr:5055"
+                                class="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-4 py-3 text-zinc-100 focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all"
+                              />
+                            </label>
+                            <div class="space-y-2">
+                              <label
+                                for="seerr_token"
+                                class="block text-sm font-medium text-zinc-400"
+                              >
+                                {m.admin_seerr_key()}
+                              </label>
+                              <div class="relative group/field">
+                                <input
+                                  type="password"
+                                  name="seerr_token"
+                                  id="seerr_token"
+                                  autocomplete="new-password"
+                                  class="w-full bg-zinc-950 border border-zinc-800 rounded-lg pl-4 pr-10 py-3 text-zinc-100 focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all"
+                                />
+                                <button
+                                  type="button"
+                                  class="password-toggle absolute right-2 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-300 p-1 cursor-pointer transition-colors"
+                                  aria-label={m.auth_toggle_password()}
+                                >
+                                  <svg
+                                    xmlns="http://www.w3.org/2000/svg"
+                                    fill="none"
+                                    viewBox="0 0 24 24"
+                                    stroke-width="1.5"
+                                    stroke="currentColor"
+                                    class="w-5 h-5 eye-icon"
+                                  >
+                                    <path
+                                      stroke-linecap="round"
+                                      stroke-linejoin="round"
+                                      d="M2.036 12.322a1.012 1.012 0 010-.644C3.412 7.943 7.213 5 12 5c4.787 0 8.588 2.943 9.964 6.678.066.18.066.362 0 .544C20.588 16.057 16.787 19 12 19c-4.787 0-8.588-2.943-9.964-6.678z"
+                                    />
+                                    <path
+                                      stroke-linecap="round"
+                                      stroke-linejoin="round"
+                                      d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"
+                                    />
+                                  </svg>
+                                  <svg
+                                    xmlns="http://www.w3.org/2000/svg"
+                                    fill="none"
+                                    viewBox="0 0 24 24"
+                                    stroke-width="1.5"
+                                    stroke="currentColor"
+                                    class="w-5 h-5 eye-slash-icon hidden"
+                                  >
+                                    <path
+                                      stroke-linecap="round"
+                                      stroke-linejoin="round"
+                                      d="M3.98 8.223A10.477 10.477 0 001.934 12C3.226 16.338 7.244 19.5 12 19.5c.993 0 1.953-.138 2.863-.395M6.228 6.228A10.45 10.45 0 0112 4.5c4.756 0 8.773 3.162 10.065 7.498a10.523 10.523 0 01-4.293 5.774M6.228 6.228L3 3m3.228 3.228l3.65 3.65m7.894 7.894L21 21m-3.228-3.228l-3.65-3.65m0 0a3 3 0 10-4.243-4.243m4.242 4.242L9.88 9.88"
+                                    />
+                                  </svg>
+                                </button>
+                              </div>
+                              <p class="text-xs text-zinc-400">
+                                {m.admin_seerr_key_help()}
+                              </p>
+                            </div>
+                          </div>
+                          <label class="flex items-center justify-between gap-3 p-3 bg-zinc-950 border border-zinc-800 rounded-lg cursor-pointer hover:bg-zinc-800/60 transition-colors">
+                            <span class="text-sm text-zinc-300">
+                              {m.admin_seerr_enable()}
+                            </span>
+                            <input
+                              type="checkbox"
+                              name="seerr_enabled"
+                              id="seerr_enabled"
+                              value="true"
+                              class="sr-only peer"
+                              checked={globalSettings.seerr_enabled}
+                              disabled={globalSettings.seerrcatalog_enabled}
+                            />
+                            <div class="relative w-10 h-5 bg-zinc-700 peer-checked:bg-blue-600 rounded-full transition-colors pointer-events-none shrink-0 after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:w-4 after:h-4 after:bg-white after:rounded-full after:transition-transform peer-checked:after:translate-x-5"></div>
+                          </label>
+                          <p class="text-sm text-zinc-400">{m.admin_seerr_help()}</p>
+                          <p data-blocked-by="seerrcatalog" class:list={["text-sm text-amber-400", {hidden: !globalSettings.seerrcatalog_enabled}]}>{m.admin_seerrcatalog_disable_catalog()}</p>
+                        </div>
+                        <div class="space-y-4">
+                          <h3 class="text-sm font-medium text-zinc-400">
+                            {m.admin_seerr_accounts()}
+                          </h3>
+                          <p class="text-sm text-zinc-400">
+                            {m.admin_seerr_accounts_help()}
+                          </p>
+                          <p id="seerr-test-status" role="status" class="hidden text-sm"></p>
+                          <div class="grid gap-3">
+                            {users.map((account) => (
+                              <label class="block space-y-3 bg-zinc-950 border border-zinc-800 rounded-lg p-3">
+                                <span class="block text-sm text-zinc-400">{m.admin_seerr_scrob_account()} <span class="font-medium text-zinc-100 break-words">{account.username}</span></span>
+                                <span class="block text-sm text-zinc-400">{m.admin_seerr_remote_account()}</span>
+                                <select data-seerr-user={account.id} aria-label={`${account.username} — ${m.admin_seerr_remote_account()}`} class="w-full min-w-0 bg-zinc-950 border border-zinc-800 rounded-lg px-4 py-3 text-zinc-100 focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all">
+                                  <option value="">{m.admin_seerr_unlinked()}</option>
+                                  {globalSettings.seerr_users?.[String(account.id)] && <option value={globalSettings.seerr_users[String(account.id)]} selected>{m.admin_seerr_saved_account({id: globalSettings.seerr_users[String(account.id)]})}</option>}
+                                </select>
+                              </label>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                      <div class="border-t border-zinc-800 px-6 py-4 flex gap-2">
+                        <button
+                          type="button"
+                          id="save-seerr-settings"
+                          class="text-sm bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
+                        >
+                          {m.conn_save_changes()}
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <p class="px-6 py-6 text-sm text-zinc-400">
+                      {m.conn_seerr_admin_managed()}
+                    </p>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <div
+              class="bg-zinc-900 border border-zinc-800 rounded-2xl overflow-hidden"
+              id="seerrcatalog-connection"
+            >
+              <div
+                role="button"
+                tabindex="0"
+                onkeydown="if (event.target === this && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); this.click(); }"
+                class="collapsible-header w-full text-left flex items-center justify-between px-6 py-4 hover:bg-zinc-900/40 cursor-pointer transition-colors select-none"
+                data-target="seerrcatalog-body"
+              >
+                <div class="flex items-center gap-4 pointer-events-none">
+                  <Fragment set:html={connectionIconHtml("seerrcatalog")} />
+                  <div class="flex flex-col gap-0.5">
+                    <span class="font-medium text-zinc-200">SeerrCatalog</span>
+                  </div>
+                </div>
+                <div class="flex items-center gap-2">
+                  {globalSettings && <button type="button" id="test-seerrcatalog-settings" onclick="event.stopPropagation()" class="text-sm bg-zinc-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700 px-3 py-1.5 rounded-lg transition-colors cursor-pointer disabled:opacity-50"><span class="hidden sm:inline">{m.admin_test_fetch()}</span><span class="sm:hidden">{m.admin_seerrcatalog_test()}</span></button>}
+                  <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    fill="none"
+                    viewBox="0 0 24 24"
+                    stroke-width="2"
+                    stroke="currentColor"
+                    class="collapsible-chevron w-4 h-4 text-zinc-500 transition-transform pointer-events-none ml-1 shrink-0"
+                  >
+                    <path
+                      stroke-linecap="round"
+                      stroke-linejoin="round"
+                      d="M19.5 8.25l-7.5 7.5-7.5-7.5"
+                    />
+                  </svg>
+                </div>
+              </div>
+              <div id="seerrcatalog-body" class="border-t border-zinc-800 hidden">
+                <div class="px-6 py-4 border-b border-zinc-800 space-y-2">
+                  <p class="text-sm text-zinc-300">{m.admin_seerrcatalog_description()}</p>
+                  <div class="flex flex-wrap gap-x-4 gap-y-1 text-sm">
+                    <a href="https://github.com/Aerya/Stremio-Seerr-Catalog" target="_blank" rel="noopener noreferrer" class="text-blue-400 hover:underline">SeerrCatalog · GitHub <span aria-hidden="true">↗︎</span></a>
+                    <a href="https://github.com/Remix-Media/Ether-Remix" target="_blank" rel="noopener noreferrer" class="text-blue-400 hover:underline">Ether-Remix · GitHub <span aria-hidden="true">↗︎</span></a>
+                  </div>
+                </div>
+                <div id="seerrcatalog-settings">
+                  {globalSettings ? (
+                    <>
+                      <div class="grid md:grid-cols-2 gap-8 px-6 py-6">
+                        <div class="space-y-4">
+                          <div class="space-y-4">
+                            <label class="block space-y-2">
+                              <span class="block text-sm font-medium text-zinc-400">
+                                {m.admin_seerrcatalog_url()}
+                              </span>
+                              <input
+                                type="url"
+                                name="seerrcatalog_url"
+                                value={globalSettings.seerrcatalog_url ?? ""}
+                                placeholder="http://seerrcatalog:7000"
+                                class="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-4 py-3 text-zinc-100 focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all"
+                              />
+                            </label>
+                            <div class="space-y-2">
+                              <label
+                                for="seerrcatalog_token"
+                                class="block text-sm font-medium text-zinc-400"
+                              >
+                                {m.admin_seerrcatalog_key()}
+                              </label>
+                              <div class="relative group/field">
+                                <input
+                                  type="password"
+                                  name="seerrcatalog_token"
+                                  id="seerrcatalog_token"
+                                  autocomplete="new-password"
+                                  class="w-full bg-zinc-950 border border-zinc-800 rounded-lg pl-4 pr-10 py-3 text-zinc-100 focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all"
+                                />
+                                <button
+                                  type="button"
+                                  class="password-toggle absolute right-2 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-300 p-1 cursor-pointer transition-colors"
+                                  aria-label={m.auth_toggle_password()}
+                                >
+                                  <svg
+                                    xmlns="http://www.w3.org/2000/svg"
+                                    fill="none"
+                                    viewBox="0 0 24 24"
+                                    stroke-width="1.5"
+                                    stroke="currentColor"
+                                    class="w-5 h-5 eye-icon"
+                                  >
+                                    <path
+                                      stroke-linecap="round"
+                                      stroke-linejoin="round"
+                                      d="M2.036 12.322a1.012 1.012 0 010-.644C3.412 7.943 7.213 5 12 5c4.787 0 8.588 2.943 9.964 6.678.066.18.066.362 0 .544C20.588 16.057 16.787 19 12 19c-4.787 0-8.588-2.943-9.964-6.678z"
+                                    />
+                                    <path
+                                      stroke-linecap="round"
+                                      stroke-linejoin="round"
+                                      d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"
+                                    />
+                                  </svg>
+                                  <svg
+                                    xmlns="http://www.w3.org/2000/svg"
+                                    fill="none"
+                                    viewBox="0 0 24 24"
+                                    stroke-width="1.5"
+                                    stroke="currentColor"
+                                    class="w-5 h-5 eye-slash-icon hidden"
+                                  >
+                                    <path
+                                      stroke-linecap="round"
+                                      stroke-linejoin="round"
+                                      d="M3.98 8.223A10.477 10.477 0 001.934 12C3.226 16.338 7.244 19.5 12 19.5c.993 0 1.953-.138 2.863-.395M6.228 6.228A10.45 10.45 0 0112 4.5c4.756 0 8.773 3.162 10.065 7.498a10.523 10.523 0 01-4.293 5.774M6.228 6.228L3 3m3.228 3.228l3.65 3.65m7.894 7.894L21 21m-3.228-3.228l-3.65-3.65m0 0a3 3 0 10-4.243-4.243m4.242 4.242L9.88 9.88"
+                                    />
+                                  </svg>
+                                </button>
+                              </div>
+                              <p class="text-xs text-zinc-400">
+                                {m.admin_seerrcatalog_key_help()}
+                              </p>
+                            </div>
+                          </div>
+                          <label class="flex items-center justify-between gap-3 p-3 bg-zinc-950 border border-zinc-800 rounded-lg cursor-pointer hover:bg-zinc-800/60 transition-colors">
+                            <span class="text-sm text-zinc-300">
+                              {m.admin_seerrcatalog_enable()}
+                            </span>
+                            <input
+                              type="checkbox"
+                              name="seerrcatalog_enabled"
+                              id="seerrcatalog_enabled"
+                              value="true"
+                              class="sr-only peer"
+                              checked={globalSettings.seerrcatalog_enabled}
+                              disabled={globalSettings.seerr_enabled}
+                            />
+                            <div class="relative w-10 h-5 bg-zinc-700 peer-checked:bg-blue-600 rounded-full transition-colors pointer-events-none shrink-0 after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:w-4 after:h-4 after:bg-white after:rounded-full after:transition-transform peer-checked:after:translate-x-5"></div>
+                          </label>
+                          <p class="text-sm text-zinc-400">{m.admin_seerrcatalog_help()}</p>
+                          <p data-blocked-by="seerr" class:list={["text-sm text-amber-400", {hidden: !globalSettings.seerr_enabled}]}>{m.admin_seerrcatalog_disable_seerr()}</p>
+                        </div>
+                        <div class="space-y-4">
+                          <h3 class="text-sm font-medium text-zinc-400">
+                            {m.admin_seerrcatalog_accounts()}
+                          </h3>
+                          <p class="text-sm text-zinc-400">
+                            {m.admin_seerrcatalog_accounts_help()}
+                          </p>
+                          <p id="seerrcatalog-test-status" role="status" class="hidden text-sm"></p>
+                          <div class="grid gap-3">
+                            {users.map((account) => (
+                              <label class="block space-y-3 bg-zinc-950 border border-zinc-800 rounded-lg p-3">
+                                <span class="block text-sm text-zinc-400">{m.admin_seerrcatalog_scrob_account()} <span class="font-medium text-zinc-100 break-words">{account.username}</span></span>
+                                <span class="block text-sm text-zinc-400">{m.admin_seerrcatalog_remote_account()}</span>
+                                <select data-seerrcatalog-user={account.id} aria-label={`${account.username} — ${m.admin_seerrcatalog_remote_account()}`} class="w-full min-w-0 bg-zinc-950 border border-zinc-800 rounded-lg px-4 py-3 text-zinc-100 focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all">
+                                  <option value="">{m.admin_seerrcatalog_unlinked()}</option>
+                                  {globalSettings.seerrcatalog_users?.[String(account.id)] && <option value={globalSettings.seerrcatalog_users[String(account.id)]} selected>{m.admin_seerrcatalog_saved_account({id: globalSettings.seerrcatalog_users[String(account.id)]})}</option>}
+                                </select>
+                              </label>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                      <div class="border-t border-zinc-800 px-6 py-4 flex gap-2">
+                        <button
+                          type="button"
+                          id="save-seerrcatalog-settings"
+                          class="text-sm bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg transition-colors cursor-pointer disabled:opacity-50"
+                        >
+                          {m.conn_save_changes()}
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <p class="px-6 py-6 text-sm text-zinc-400">
+                      {m.conn_seerrcatalog_admin_managed()}
+                    </p>
+                  )}
+                </div>
+              </div>
+            </div>
+
             <!-- Radarr collapsible row -->
             <div class="bg-zinc-900 border border-zinc-800 rounded-2xl overflow-hidden">
               <div class="collapsible-header flex items-center justify-between px-6 py-4 hover:bg-zinc-900/40 cursor-pointer transition-colors select-none" data-target="radarr-body">
@@ -1950,6 +2307,195 @@ const sonarrConfigured   = !!(settings.sonarr_url && settings.sonarr_token);
 
   const appData = document.getElementById('app-data');
   const token = appData?.dataset.token ?? '';
+
+
+  const seerrPanel = document.getElementById('seerr-settings');
+  const seerrTestButton = document.getElementById('test-seerr-settings') as HTMLButtonElement | null;
+  const seerrTestStatus = document.getElementById('seerr-test-status');
+  let seerrTestGeneration = 0;
+  const seerrField = (name: string) => seerrPanel!.querySelector<HTMLInputElement>(`[name="${name}"]`)!;
+  for (const name of ['seerr_url', 'seerr_token']) {
+    seerrPanel?.querySelector(`[name="${name}"]`)?.addEventListener('input', () => {
+      seerrTestGeneration++;
+      seerrTestStatus?.classList.add('hidden');
+      // Names from an old server/key must not describe a new association.
+      seerrPanel?.querySelectorAll<HTMLSelectElement>('[data-seerr-user]').forEach(select => {
+        const selected = select.value;
+        select.replaceChildren(new Option(m.admin_seerr_unlinked(), ''));
+        if (selected) select.add(new Option(m.admin_seerr_saved_account({id: Number(selected)}), selected, true, true));
+      });
+    });
+  }
+  seerrTestButton?.addEventListener('click', async () => {
+    if (document.getElementById('seerr-body')?.classList.contains('hidden')) {
+      (document.querySelector('[data-target=seerr-body]') as HTMLElement)?.click();
+    }
+    const urlField = seerrField('seerr_url');
+    if (!urlField.reportValidity()) return;
+    const generation = ++seerrTestGeneration;
+    seerrTestButton.disabled = true;
+    seerrTestStatus!.textContent = m.admin_seerr_testing();
+    seerrTestStatus!.className = 'text-sm text-zinc-400';
+    try {
+      const response = await fetch('/api/proxy/admin/settings/test-seerr', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({url: urlField.value.trim(), token: seerrField('seerr_token').value.trim() || undefined}),
+      });
+      const result = await response.json();
+      if (generation !== seerrTestGeneration) return;
+      if (!response.ok) throw new Error(m.admin_seerr_test_failed());
+      seerrPanel!.querySelectorAll<HTMLSelectElement>('[data-seerr-user]').forEach(select => {
+        const selected = select.value;
+        select.replaceChildren(new Option(m.admin_seerr_unlinked(), ''));
+        result.users.forEach((user: {id: number; name: string}) => select.add(new Option(`${user.name} (#${user.id})`, String(user.id))));
+        if (selected && !result.users.some((user: {id: number}) => String(user.id) === selected)) {
+          select.add(new Option(m.admin_seerr_missing_account({id: Number(selected)}), selected));
+        }
+        select.value = selected;
+      });
+      seerrTestStatus!.textContent = m.admin_seerr_test_ok({count: result.users.length});
+      seerrTestStatus!.className = 'text-sm text-emerald-400';
+      // Testing is read-only: keep the typed key until settings are saved.
+    } catch (error) {
+      if (generation !== seerrTestGeneration) return;
+      seerrTestStatus!.textContent = m.admin_seerr_test_failed();
+      seerrTestStatus!.className = 'text-sm text-red-400';
+    } finally {
+      seerrTestButton.disabled = false;
+    }
+  });
+
+  document.getElementById('save-seerr-settings')?.addEventListener('click', async () => {
+    const panel = document.getElementById('seerr-settings')!;
+    const inputs = Array.from(panel.querySelectorAll<HTMLInputElement>('input'));
+    if (!inputs.every(input => input.reportValidity())) return;
+    const button = document.getElementById('save-seerr-settings') as HTMLButtonElement;
+    const field = (name: string) => panel.querySelector<HTMLInputElement>(`[name="${name}"]`)!;
+    const users: Record<string, number> = {};
+    panel.querySelectorAll<HTMLSelectElement>('[data-seerr-user]').forEach(input => {
+      if (input.value) users[input.dataset.seerrUser!] = Number(input.value);
+    });
+    const body: Record<string, unknown> = {
+      seerr_enabled: field('seerr_enabled').checked,
+      seerr_url: field('seerr_url').value.trim() || null,
+      seerr_users: users,
+    };
+    const key = field('seerr_token').value.trim();
+    if (key) body.seerr_token = key;
+    button.disabled = true;
+    try {
+      const response = await fetch('/api/proxy/admin/settings', {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      if (!response.ok) throw new Error((await response.json()).detail || m.common_save_failed());
+      field('seerr_token').value = '';
+      const otherToggle = document.querySelector<HTMLInputElement>('[name=seerrcatalog_enabled]');
+      if (otherToggle) otherToggle.disabled = field('seerr_enabled').checked;
+      document.querySelector('[data-blocked-by=seerr]')?.classList.toggle('hidden', !field('seerr_enabled').checked);
+      showMessage(m.admin_settings_saved());
+    } catch (error) {
+      showMessage(error instanceof Error ? error.message : m.common_save_failed(), 'error');
+    } finally {
+      button.disabled = false;
+    }
+  });
+
+  const seerrcatalogPanel = document.getElementById('seerrcatalog-settings');
+  const seerrcatalogTestButton = document.getElementById('test-seerrcatalog-settings') as HTMLButtonElement | null;
+  const seerrcatalogTestStatus = document.getElementById('seerrcatalog-test-status');
+  let seerrcatalogTestGeneration = 0;
+  const seerrcatalogField = (name: string) => seerrcatalogPanel!.querySelector<HTMLInputElement>(`[name="${name}"]`)!;
+  for (const name of ['seerrcatalog_url', 'seerrcatalog_token']) {
+    seerrcatalogPanel?.querySelector(`[name="${name}"]`)?.addEventListener('input', () => {
+      seerrcatalogTestGeneration++;
+      seerrcatalogTestStatus?.classList.add('hidden');
+      // Names from an old server/key must not describe a new association.
+      seerrcatalogPanel?.querySelectorAll<HTMLSelectElement>('[data-seerrcatalog-user]').forEach(select => {
+        const selected = select.value;
+        select.replaceChildren(new Option(m.admin_seerrcatalog_unlinked(), ''));
+        if (selected) select.add(new Option(m.admin_seerrcatalog_saved_account({id: Number(selected)}), selected, true, true));
+      });
+    });
+  }
+  seerrcatalogTestButton?.addEventListener('click', async () => {
+    if (document.getElementById('seerrcatalog-body')?.classList.contains('hidden')) {
+      (document.querySelector('[data-target=seerrcatalog-body]') as HTMLElement)?.click();
+    }
+    const urlField = seerrcatalogField('seerrcatalog_url');
+    if (!urlField.reportValidity()) return;
+    const generation = ++seerrcatalogTestGeneration;
+    seerrcatalogTestButton.disabled = true;
+    seerrcatalogTestStatus!.textContent = m.admin_seerrcatalog_testing();
+    seerrcatalogTestStatus!.className = 'text-sm text-zinc-400';
+    try {
+      const response = await fetch('/api/proxy/admin/settings/test-seerrcatalog', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({url: urlField.value.trim(), token: seerrcatalogField('seerrcatalog_token').value.trim() || undefined}),
+      });
+      const result = await response.json();
+      if (generation !== seerrcatalogTestGeneration) return;
+      if (!response.ok) throw new Error(m.admin_seerrcatalog_test_failed());
+      seerrcatalogPanel!.querySelectorAll<HTMLSelectElement>('[data-seerrcatalog-user]').forEach(select => {
+        const selected = select.value;
+        select.replaceChildren(new Option(m.admin_seerrcatalog_unlinked(), ''));
+        result.users.forEach((user: {id: number; name: string}) => select.add(new Option(`${user.name} (#${user.id})`, String(user.id))));
+        if (selected && !result.users.some((user: {id: number}) => String(user.id) === selected)) {
+          select.add(new Option(m.admin_seerrcatalog_missing_account({id: Number(selected)}), selected));
+        }
+        select.value = selected;
+      });
+      seerrcatalogTestStatus!.textContent = m.admin_seerrcatalog_test_ok({count: result.users.length});
+      seerrcatalogTestStatus!.className = 'text-sm text-emerald-400';
+      // Testing is read-only: keep the typed key until settings are saved.
+    } catch (error) {
+      if (generation !== seerrcatalogTestGeneration) return;
+      seerrcatalogTestStatus!.textContent = m.admin_seerrcatalog_test_failed();
+      seerrcatalogTestStatus!.className = 'text-sm text-red-400';
+    } finally {
+      seerrcatalogTestButton.disabled = false;
+    }
+  });
+
+  document.getElementById('save-seerrcatalog-settings')?.addEventListener('click', async () => {
+    const panel = document.getElementById('seerrcatalog-settings')!;
+    const inputs = Array.from(panel.querySelectorAll<HTMLInputElement>('input'));
+    if (!inputs.every(input => input.reportValidity())) return;
+    const button = document.getElementById('save-seerrcatalog-settings') as HTMLButtonElement;
+    const field = (name: string) => panel.querySelector<HTMLInputElement>(`[name="${name}"]`)!;
+    const users: Record<string, number> = {};
+    panel.querySelectorAll<HTMLSelectElement>('[data-seerrcatalog-user]').forEach(input => {
+      if (input.value) users[input.dataset.seerrcatalogUser!] = Number(input.value);
+    });
+    const body: Record<string, unknown> = {
+      seerrcatalog_enabled: field('seerrcatalog_enabled').checked,
+      seerrcatalog_url: field('seerrcatalog_url').value.trim() || null,
+      seerrcatalog_users: users,
+    };
+    const key = field('seerrcatalog_token').value.trim();
+    if (key) body.seerrcatalog_token = key;
+    button.disabled = true;
+    try {
+      const response = await fetch('/api/proxy/admin/settings', {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      if (!response.ok) throw new Error((await response.json()).detail || m.common_save_failed());
+      field('seerrcatalog_token').value = '';
+      const otherToggle = document.querySelector<HTMLInputElement>('[name=seerr_enabled]');
+      if (otherToggle) otherToggle.disabled = field('seerrcatalog_enabled').checked;
+      document.querySelector('[data-blocked-by=seerrcatalog]')?.classList.toggle('hidden', !field('seerrcatalog_enabled').checked);
+      showMessage(m.admin_settings_saved());
+    } catch (error) {
+      showMessage(error instanceof Error ? error.message : m.common_save_failed(), 'error');
+    } finally {
+      button.disabled = false;
+    }
+  });
 
   function esc(s) {
     if (s == null) return '';
