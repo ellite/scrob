@@ -1160,6 +1160,19 @@ class TraktRatingsPushTests(unittest.IsolatedAsyncioTestCase):
         _cid, _tok, movie_ratings, *_ = set_batch.await_args.args
         self.assertEqual(movie_ratings, [(550, 8.0)])
 
+    async def test_half_point_rating_matches_its_rounded_trakt_value(self):
+        # #592: 6.5 goes to Trakt as 7, so a 7 already there is not re-sent.
+        set_batch = AsyncMock()
+        await self._run(
+            remote={
+                "movies": [{"rating": 7, "movie": {"ids": {"tmdb": 550}}}],
+                "shows": [], "seasons": [], "episodes": [],
+            },
+            rating_rows=[(10, None, 6.5)],
+            set_batch=set_batch,
+        )
+        set_batch.assert_not_awaited()
+
 
 class RemoteCollectionKeyTests(unittest.TestCase):
     def test_parses_movies_and_nested_show_episodes(self):

@@ -416,7 +416,8 @@ html.spoil-image [data-spoiler="image"]:not([data-spoiler-revealed]) {
 
 /* Rating popover (#470): print each star's value under it so 6 vs 7 is
    unambiguous. currentColor follows the star, so the numbers light up amber
-   with the filled stars and on hover. */
+   with the filled stars and on hover. Each star is two half buttons (#592);
+   only the right half (the whole number) prints, centred on the star. */
 #rating-stars {
   padding-bottom: 18px;
 }
@@ -426,11 +427,11 @@ html.spoil-image [data-spoiler="image"]:not([data-spoiler-revealed]) {
   overflow: visible;
 }
 
-#rating-stars > button[data-value]::after {
+#rating-stars > button[data-value]:nth-child(even)::after {
   content: attr(data-value);
   position: absolute;
   top: calc(100% + 5px);
-  left: 50%;
+  left: 0;
   transform: translateX(-50%);
   font-size: 11px;
   font-weight: 700;

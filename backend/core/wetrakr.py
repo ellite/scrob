@@ -20,6 +20,8 @@ from typing import Literal, Optional
 
 import httpx
 
+from core.rating_scale import to_whole_rating
+
 logger = logging.getLogger(__name__)
 
 WETRAKR_BASE = "https://api.wetrakr.com"
@@ -614,12 +616,12 @@ async def set_ratings_batch(
     body: dict = {}
     if movie_ratings:
         body["movies"] = [
-            {"rating": max(1, min(10, round(rating))), "ids": {"tmdb": tmdb_id}}
+            {"rating": to_whole_rating(rating), "ids": {"tmdb": tmdb_id}}
             for tmdb_id, rating in movie_ratings
         ]
     if show_ratings:
         body["shows"] = [
-            {"rating": max(1, min(10, round(rating))), "ids": {"tmdb": tmdb_id}}
+            {"rating": to_whole_rating(rating), "ids": {"tmdb": tmdb_id}}
             for tmdb_id, rating in show_ratings
         ]
     async with httpx.AsyncClient(timeout=WRITE_TIMEOUT) as client:

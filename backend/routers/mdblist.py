@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from core import mdblist as mdblist_client
 from core.enrichment import enrich_media, is_unmapped_tvdb_episode, create_media_safely
 from core.native_watchlist import split_key, sync_service_watchlist, watchlist_lock
+from core.rating_scale import keeps_local_half
 from core.watchlist_reconcile import media_key
 from core.rewatch import record_rewatch_progress
 from core.watch_dedup import get_dedup_window_minutes
@@ -566,7 +567,8 @@ async def _import_ratings(
                     key = (media.id, season_number)
                     current = existing.get(key)
                     rated_at = _utc_naive(entry.get("rated_at"))
-                    if current and current.rating == rating:
+                    # A local half point comes back from MDBList rounded (7.5 -> 8): keep it.
+                    if current and (current.rating == rating or keeps_local_half(current.rating, rating)):
                         current.rated_at = rated_at
                         stats["skipped"] += 1
                         continue
