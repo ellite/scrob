@@ -646,7 +646,10 @@ async def batch_enrich_items(
         for media in ep_list:
             ep = ep_map.get(media.episode_number)
             if ep:
-                await apply_media_change_safely(db, media, lambda media=media, ep=ep: apply_ep_data(media, ep))
+                await apply_media_change_safely(
+                    db, media, lambda media=media, ep=ep: apply_ep_data(media, ep),
+                    position_is_authoritative=True,
+                )
                 continue
             if (
                 stid in prune_stids

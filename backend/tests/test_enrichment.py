@@ -160,8 +160,9 @@ class CreateMediaSafelyTests(unittest.IsolatedAsyncioTestCase):
 
 
 class _FakeMedia:
-    def __init__(self, id, media_type, tmdb_id, show_id=None, season_number=None, episode_number=None) -> None:
+    def __init__(self, id, media_type, tmdb_id, show_id=None, season_number=None, episode_number=None, title=None) -> None:
         self.id = id
+        self.title = title
         self.media_type = media_type
         self.tmdb_id = tmdb_id
         self.show_id = show_id
@@ -267,6 +268,61 @@ class ApplyMediaChangeSafelyTests(unittest.IsolatedAsyncioTestCase):
             result = await apply_media_change_safely(session, media, mutate)
         self.assertIs(result, existing)
         merge.assert_not_awaited()
+
+    def _renumber_case(self, *, existing_title="Imagine That!", stub_title="Imagine That!"):
+        # SpongeBob S18: TMDB moved "Imagine That!" from E2 to E4. The old row
+        # still sits at E2 with the tmdb_id; Sonarr's E4 stub resolves to it.
+        existing = _FakeMedia(id=15726, media_type=MediaType.episode, tmdb_id=8019907,
+                              show_id=292, season_number=18, episode_number=2, title=existing_title)
+        session = _FakeSession(
+            flush_raises=IntegrityError("stmt", {}, Exception("duplicate key")),
+            existing_rows=[existing],
+        )
+        original_flush = session.flush
+
+        async def flush_once():
+            # Only the tmdb_id flush conflicts; later flushes succeed.
+            try:
+                await original_flush()
+            finally:
+                session.flush_raises = None
+
+        session.flush = flush_once
+        session.execute = AsyncMock(side_effect=[_FakeResult([existing]), None])
+        media = _FakeMedia(id=15959, media_type=MediaType.episode, tmdb_id=None,
+                           show_id=292, season_number=18, episode_number=4, title=stub_title)
+        loser = object()
+        session.get = AsyncMock(return_value=loser)
+
+        def mutate():
+            media.tmdb_id = 8019907
+
+        return session, existing, media, loser, mutate
+
+    async def test_tmdb_renumbered_episode_merges_stub_and_moves_existing_row(self) -> None:
+        session, existing, media, loser, mutate = self._renumber_case()
+        with patch("core.episode_order._merge_episode_media", AsyncMock()) as merge:
+            result = await apply_media_change_safely(session, media, mutate, position_is_authoritative=True)
+        self.assertIs(result, existing)
+        merge.assert_awaited_once_with(session, existing, loser, keep_divergent_files=True, rekey_comments=False)
+        self.assertEqual((existing.season_number, existing.episode_number), (18, 4))
+        self.assertEqual(session.execute.await_count, 2)  # lookup + comment re-key
+
+    async def test_renumber_needs_authoritative_position(self) -> None:
+        session, existing, media, loser, mutate = self._renumber_case()
+        with patch("core.episode_order._merge_episode_media", AsyncMock()) as merge:
+            result = await apply_media_change_safely(session, media, mutate)
+        self.assertIs(result, existing)
+        merge.assert_not_awaited()
+        self.assertEqual(existing.episode_number, 2)
+
+    async def test_renumber_needs_matching_title(self) -> None:
+        session, existing, media, loser, mutate = self._renumber_case(stub_title="The Family Worm")
+        with patch("core.episode_order._merge_episode_media", AsyncMock()) as merge:
+            result = await apply_media_change_safely(session, media, mutate, position_is_authoritative=True)
+        self.assertIs(result, existing)
+        merge.assert_not_awaited()
+        self.assertEqual(existing.episode_number, 2)
 
     async def test_conflict_unrelated_to_the_change_reraises(self) -> None:
         # If media.tmdb_id ended up unchanged, the flush failure came from

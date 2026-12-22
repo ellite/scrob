@@ -381,7 +381,14 @@ async def enrich_media(
             traceback.print_exc()
 
 
-async def apply_media_change_safely(db: AsyncSession, media: Media, mutate) -> Media:
+def _same_title(a: str | None, b: str | None) -> bool:
+    norm = lambda t: " ".join((t or "").casefold().split())
+    return bool(norm(a)) and norm(a) == norm(b)
+
+
+async def apply_media_change_safely(
+    db: AsyncSession, media: Media, mutate, *, position_is_authoritative: bool = False
+) -> Media:
     """Run `mutate()` against an *already-persisted* Media row and flush the
     result, tolerating a conflict if it just reassigned media.tmdb_id to a
     value some other row (of the same media_type) already claims.
@@ -406,6 +413,14 @@ async def apply_media_change_safely(db: AsyncSession, media: Media, mutate) -> M
     A media row still being created in the *same* flush cycle (media.id is
     None) doesn't need any of this - that creation's own savepoint already
     covers it, so `mutate` just runs directly.
+
+    `position_is_authoritative=True` tells this function that `mutate` got
+    its tmdb_id by looking up media's *own* season/episode position on TMDB
+    (e.g. a TMDB season listing keyed by episode_number). If that id clashes
+    with another row of the same show and season carrying the same title,
+    TMDB re-numbered the episode: the other row sits at a stale position.
+    The stub is merged into it and it moves to the stub's (current) position,
+    instead of the stub being re-resolved, and failing, on every sync.
     """
     if media.id is None:
         result = mutate()
@@ -425,6 +440,7 @@ async def apply_media_change_safely(db: AsyncSession, media: Media, mutate) -> M
     original_show_id = media.show_id
     original_season = media.season_number
     original_episode = media.episode_number
+    original_title = media.title
     resolved_tmdb_id: int | None = None
     try:
         async with db.begin_nested():
@@ -454,11 +470,60 @@ async def apply_media_change_safely(db: AsyncSession, media: Media, mutate) -> M
         # Two rows for the very same episode (same show, season and number):
         # the one that lost is a leftover stub. Merge it into the winner so it
         # stops being re-enriched, and failing, on every sync (#463).
+        same_position = (existing.show_id, existing.season_number, existing.episode_number) == (
+            original_show_id, original_season, original_episode
+        )
+        # TMDB re-numbered this episode within its season: the existing row is
+        # the same episode at the position TMDB used to give it.
+        renumbered = (
+            position_is_authoritative
+            and not same_position
+            and original_episode is not None
+            and (existing.show_id, existing.season_number) == (original_show_id, original_season)
+            and _same_title(existing.title, original_title)
+        )
+        if renumbered:
+            from core.episode_order import _merge_episode_media
+            from models.comments import Comment
+            from sqlalchemy import update
+
+            loser = await db.get(Media, original_media_id)
+            if loser is not None:
+                stale_episode = existing.episode_number
+                try:
+                    async with db.begin_nested():
+                        # The stub's files are the ones the source reports at the
+                        # current position - keep them on the surviving row.
+                        await _merge_episode_media(
+                            db, existing, loser, keep_divergent_files=True, rekey_comments=False
+                        )
+                        await db.flush()
+                        existing.episode_number = original_episode
+                        await db.execute(
+                            update(Comment).where(
+                                Comment.media_type == "episode",
+                                Comment.tmdb_id == existing.tmdb_id,
+                                Comment.season_number == original_season,
+                                Comment.episode_number == stale_episode,
+                            ).values(episode_number=original_episode)
+                        )
+                        await db.flush()
+                    logger.warning(
+                        "TMDB re-numbered episode tmdb_id=%s (show_id=%s S%sE%s -> E%s): merged stub "
+                        "media.id=%s into media.id=%s and moved it to the current position",
+                        resolved_tmdb_id, original_show_id, original_season, stale_episode,
+                        original_episode, original_media_id, existing.id,
+                    )
+                except Exception:
+                    logger.exception(
+                        "Could not fold re-numbered stub media.id=%s into media.id=%s",
+                        original_media_id, existing.id,
+                    )
+            return existing
         if (
             original_media_type == MediaType.episode
             and original_show_id is not None
-            and (existing.show_id, existing.season_number, existing.episode_number)
-            == (original_show_id, original_season, original_episode)
+            and same_position
         ):
             from core.episode_order import _merge_episode_media
 
@@ -501,4 +566,4 @@ async def enrich_media_safely(
             tvdb_api_key=tvdb_api_key,
             tvdb_lang=tvdb_lang,
         ),
-    )
+    )
