@@ -1,0 +1,40 @@
+---
+// One chip per active filter value, each with an x that removes just that
+// value. Pages pass the same section list they give FilterPanel.
+import { activeFilterChips, type ChipSection } from "../lib/activeFilterChips";
+import { m } from "../paraglide/messages.js";
+
+interface Props {
+  sections: ChipSection[];
+  class?: string;
+}
+
+const { sections, class: className } = Astro.props;
+const chips = activeFilterChips(sections, Astro.url).map((chip) => ({
+  href: chip.href,
+  text: m.filters_chip_label({
+    filter: chip.filter,
+    value: chip.excluded ? m.filters_excluded_prefix({ label: chip.value }) : chip.value,
+  }),
+}));
+---
+
+{chips.length > 0 && (
+  <ul class:list={["flex flex-wrap items-center gap-2", className]} aria-label={m.filters_active()} data-active-filter-chips>
+    {chips.map((chip) => (
+      <li>
+        <a
+          href={chip.href}
+          aria-label={m.filters_chip_remove({ filter: chip.text })}
+          title={m.filters_chip_remove({ filter: chip.text })}
+          class="inline-flex items-center gap-1.5 pl-3 pr-2 py-1 rounded-full bg-zinc-800 border border-zinc-700 text-xs font-medium text-zinc-300 hover:border-zinc-500 hover:text-zinc-100 transition"
+        >
+          <span>{chip.text}</span>
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2.5" stroke="currentColor" class="w-3.5 h-3.5 text-zinc-500" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18 18 6M6 6l12 12" />
+          </svg>
+        </a>
+      </li>
+    ))}
+  </ul>
+)}
