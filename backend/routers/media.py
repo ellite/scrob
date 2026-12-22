@@ -2406,6 +2406,9 @@ async def get_tmdb_list(
     my_rating: list[MyRatingValue] = Query(default=[]),
     # dropped = in|out: titles you dropped (#532).
     dropped: list[str] = Query(default=[]),
+    # Titles hidden from Explore (#187) are left out of Explore; hidden=in lists
+    # only them instead, so they can be found and shown again.
+    hidden: list[str] = Query(default=[]),
     db: AsyncSession = Depends(get_db),
     current_user: User | None = Depends(get_optional_user_or_api_key),
 ):
@@ -2420,7 +2423,7 @@ async def get_tmdb_list(
             raise HTTPException(status_code=401, detail="Not authenticated")
         tmdb_key = gs.tmdb_api_key
         # No personal library/watch history to filter on without a user.
-        collection, watch, arr, my_rating, dropped = [], [], [], [], []
+        collection, watch, arr, my_rating, dropped, hidden = [], [], [], [], [], []
     else:
         tmdb_key = await get_user_tmdb_key(db, current_user.id)
 
@@ -2556,9 +2559,24 @@ async def get_tmdb_list(
             dropped_movies, dropped_shows = await _dropped_tmdb_ids(db, current_user.id)
             dropped_ids = dropped_movies if type == MediaType.movie else dropped_shows
 
-        if not (collection or watch or arr or year or in_list or excluded_languages or my_rating or dropped):
+        # Hidden titles only apply to Explore itself, not to the full
+        # catalogue on a /network/{id} or /studio/{id} page.
+        hidden_ids: set[int] = set()
+        only_hidden = False
+        if current_user is not None and not by_studio:
+            hidden_ids = await _explore_hidden_tmdb_ids(db, current_user.id, type)
+            only_hidden = "in" in hidden
+        if only_hidden and not hidden_ids:
+            # Nothing hidden: no need to scan TMDB pages for no matches.
+            return {"page": page, "total_pages": 1, "total_results": 0, "results": []}
+
+        if not (collection or watch or arr or year or in_list or excluded_languages or my_rating or dropped or only_hidden):
             data = await _fetch_tmdb_page(page)
-            enriched = await _build_enriched(data.get("results", []))
+            # Leaving hidden titles out of the one fetched page (instead of
+            # rescanning) keeps Explore at one TMDB request; the page is just
+            # shorter by the titles hidden on it.
+            results = [r for r in data.get("results", []) if r["id"] not in hidden_ids]
+            enriched = await _build_enriched(results)
             return {
                 "page": data.get("page", 1),
                 "total_pages": data.get("total_pages", 1),
@@ -2598,6 +2616,10 @@ async def get_tmdb_list(
                     r for r in batch_results
                     if (r.get("original_language") or "").lower() not in excluded_languages
                 ]
+            if only_hidden:
+                batch_results = [r for r in batch_results if r["id"] in hidden_ids]
+            elif hidden_ids:
+                batch_results = [r for r in batch_results if r["id"] not in hidden_ids]
             if batch_results:
                 enriched = await _build_enriched(batch_results)
                 for item in enriched:
@@ -2720,6 +2742,73 @@ async def _dropped_tmdb_ids(db: AsyncSession, user_id: int) -> tuple[set[int], s
         show_ids = {row[0] for row in q.all()}
 
     return movie_ids, show_ids
+
+
+from sqlalchemy.orm.attributes import flag_modified
+
+
+def _explore_hidden_field(media_type: MediaType) -> str:
+    if media_type == MediaType.movie:
+        return "explore_hidden_movies"
+    if media_type == MediaType.series:
+        return "explore_hidden_shows"
+    raise HTTPException(status_code=400, detail="Only movies and shows can be hidden from Explore")
+
+
+async def _explore_hidden_tmdb_ids(db: AsyncSession, user_id: int, media_type: MediaType) -> set[int]:
+    """TMDB ids the user hid from Explore (#187) for one media type."""
+    settings_q = await db.execute(select(UserSettings).where(UserSettings.user_id == user_id))
+    settings = settings_q.scalar_one_or_none()
+    if not settings or media_type not in (MediaType.movie, MediaType.series):
+        return set()
+    return set(getattr(settings, _explore_hidden_field(media_type)) or [])
+
+
+class ExploreHideRequest(PydanticModel):
+    tmdb_id: int
+    media_type: MediaType
+
+
+@router.post("/explore/hide")
+async def hide_from_explore(
+    body: ExploreHideRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user_or_api_key),
+):
+    """Hide one title from Explore (#187). Only Explore leaves it out - the
+    collection, history, lists and detail pages are unaffected."""
+    field = _explore_hidden_field(body.media_type)
+    settings_result = await db.execute(select(UserSettings).where(UserSettings.user_id == current_user.id))
+    settings = settings_result.scalar_one_or_none()
+    if not settings:
+        raise HTTPException(status_code=404, detail="Settings not found")
+    hidden = list(getattr(settings, field) or [])
+    if body.tmdb_id not in hidden:
+        hidden.append(body.tmdb_id)
+        setattr(settings, field, hidden)
+        flag_modified(settings, field)
+        await db.commit()
+    return {"status": "ok"}
+
+
+@router.delete("/explore/hide")
+async def unhide_from_explore(
+    tmdb_id: int = Query(...),
+    media_type: MediaType = Query(...),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user_or_api_key),
+):
+    field = _explore_hidden_field(media_type)
+    settings_result = await db.execute(select(UserSettings).where(UserSettings.user_id == current_user.id))
+    settings = settings_result.scalar_one_or_none()
+    if settings:
+        hidden = list(getattr(settings, field) or [])
+        if tmdb_id in hidden:
+            hidden.remove(tmdb_id)
+            setattr(settings, field, hidden)
+            flag_modified(settings, field)
+            await db.commit()
+    return {"status": "ok"}
 
 
 @router.get("/now-playing")
@@ -5462,6 +5551,7 @@ async def get_media_details(
     detail_settings_q = await db.execute(select(UserSettings).where(UserSettings.user_id == effective_user_id))
     detail_settings = detail_settings_q.scalar_one_or_none()
     dropped_movie_ids = set(detail_settings.dropped_movies or []) if detail_settings else set()
+    explore_hidden_movie_ids = set(detail_settings.explore_hidden_movies or []) if detail_settings else set()
 
     try:
         # 1. Fetch from TMDB
@@ -5705,6 +5795,7 @@ async def get_media_details(
             "tmdb_id": tmdb_id,
             "type": type,
             "dropped": local_info["id"] in dropped_movie_ids if local_info["id"] else False,
+            "explore_hidden": type == MediaType.movie and tmdb_id in explore_hidden_movie_ids,
             "watched": state_item.get("watched", False),
             "in_lists": state_item.get("in_lists", []),
             "user_rating": state_item.get("user_rating"),
