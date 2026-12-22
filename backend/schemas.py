@@ -246,6 +246,8 @@ class UserSettings(BaseModel):
     hide_watched_from_recently_added: Optional[bool] = None
     condense_history_by_show: Optional[bool] = None
     one_click_watched: Optional[bool] = None
+    auto_next_episode_on_watched: Optional[bool] = None
+    refresh_next_up_on_watched: Optional[bool] = None
     home_sections: Optional[list[HomeSection]] = Field(default=None, max_length=30)
     view_modes: Optional[dict[Literal["next_up", "movies", "shows"], Literal["grid", "list"]]] = None
     spoiler_protection: Optional[dict[Literal["titles", "overviews", "images", "ratings", "runtime", "comments"], bool]] = None
