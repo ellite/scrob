@@ -5,19 +5,26 @@ import Pagination from "../components/Pagination.astro";
 import MediaListRow from "../components/MediaListRow.astro";
 import ViewToggle from "../components/ViewToggle.astro";
 import FilterPanel from "../components/FilterPanel.astro";
+import ActiveFilterChips from "../components/ActiveFilterChips.astro";
 import SortButton from "../components/SortButton.astro";
 import { api, type MediaItem } from "../lib/api";
 import { MY_RATING_OPTIONS, parseMyRating } from "../lib/my-rating";
 import { genreLabel, languageName, sortByLabel } from "../lib/labels";
 import { m } from "../paraglide/messages.js";
 import { exploreLanguageOptions } from "../lib/explore-languages";
+import { appendRange, rangeApiParams } from "../lib/rangeFilters";
+import { myRatingRangeSection, ratingRangeSection, runtimeRangeSection, yearRangeSection } from "../lib/rangeSections";
 export const prerender = false;
 
 const category = Astro.url.searchParams.get("category") ?? "popular";
 const genre = Astro.url.searchParams.getAll("genre");
 const excludedGenres = Astro.url.searchParams.getAll("exclude_genre");
 const year = Astro.url.searchParams.getAll("year").map(Number);
-const minRating = Astro.url.searchParams.get("min_rating") ? Number(Astro.url.searchParams.get("min_rating")) : undefined;
+// Range sliders; an older ?year= or ?min_rating= link still works (see below).
+const yearRange = yearRangeSection(Astro.url, 1900, new Date().getFullYear());
+const ratingRange = ratingRangeSection(Astro.url);
+const runtimeRange = runtimeRangeSection(Astro.url, "movie");
+const myRatingRange = myRatingRangeSection(Astro.url);
 const collection = Astro.url.searchParams.getAll("collection");
 const watch = Astro.url.searchParams.getAll("watch");
 const arr = Astro.url.searchParams.getAll("arr");
@@ -56,7 +63,7 @@ if (hasTmdbKey) {
       ...(genre.length ? { genre } : {}),
       ...(excludedGenres.length ? { exclude_genre: excludedGenres } : {}),
       ...(year.length ? { year } : {}),
-      ...(minRating ? { min_rating: minRating } : {}),
+      ...rangeApiParams(yearRange, ratingRange, runtimeRange, ...(user ? [myRatingRange] : [])),
       ...(collection.length ? { collection } : {}),
       ...(watch.length ? { watch } : {}),
       ...(hasRadarr && arr.length ? { arr } : {}),
@@ -88,7 +95,7 @@ baseParams.set("category", category);
 genre.forEach((v) => baseParams.append("genre", v));
 excludedGenres.forEach((v) => baseParams.append("exclude_genre", v));
 year.forEach((v) => baseParams.append("year", String(v)));
-if (minRating) baseParams.set("min_rating", String(minRating));
+[yearRange, ratingRange, runtimeRange, myRatingRange].forEach((r) => appendRange(baseParams, r));
 collection.forEach((v) => baseParams.append("collection", v));
 watch.forEach((v) => baseParams.append("watch", v));
 if (hasRadarr) arr.forEach((v) => baseParams.append("arr", v));
@@ -99,6 +106,27 @@ dropped.forEach((v) => baseParams.append("dropped", v));
 myRating.forEach((rating) => baseParams.append("my_rating", String(rating)));
 const baseUrl = `/movies?${baseParams.toString()}`;
 const viewMode: "grid" | "list" = viewModes?.movies === "list" ? "list" : "grid";
+
+// One list for the filter panel and the active-filter chips.
+const filterSections = [
+  { key: "genre", label: m.filter_genre(), options: sortByLabel(MOVIE_GENRES.map((g) => ({ value: g, label: genreLabel(g) }))), selected: genre, excluded: excludedGenres, tristate: true },
+  yearRange,
+  // Single years from an older ?year= link stay visible until cleared.
+  ...(year.length ? [{ key: "year", label: m.filter_year(), options: years.map((y) => ({ value: String(y), label: String(y) })), selected: year.map(String) }] : []),
+  ratingRange,
+  runtimeRange,
+  ...(user ? [
+    { key: "collection", label: m.filter_collection(), options: [{ value: "in", label: m.filter_in_my_collection() }, { value: "out", label: m.filter_not_in_my_collection() }], selected: collection },
+    { key: "watch", label: m.filter_watched(), options: [{ value: "watched", label: m.filter_watched_option() }, { value: "unwatched", label: m.filter_unwatched_option() }], selected: watch },
+    myRatingRange,
+    // Single My Rating values (#490) stay available from an older link.
+    ...(myRating.length ? [{ key: "my_rating", label: m.filter_my_rating(), options: MY_RATING_OPTIONS, selected: myRating.map(String) }] : []),
+    { key: "dropped", label: m.filter_dropped(), multi: false, options: [{ value: "out", label: m.filter_not_dropped_option() }, { value: "in", label: m.filter_dropped_option() }], selected: dropped },
+  ] : []),
+  ...(hasRadarr ? [{ key: "arr", label: "Radarr", options: [{ value: "added", label: m.filter_in_radarr() }, { value: "notadded", label: m.filter_not_in_radarr() }], selected: arr }] : []),
+  { key: "lang", label: m.filter_language(), options: LANGUAGES, selected: langs, excluded: excludedLangs, tristate: true },
+  { key: "in_list", label: m.filter_lists(), options: [{ value: "in", label: m.filter_in_a_list() }, { value: "out", label: m.filter_not_in_a_list() }], selected: inList },
+];
 ---
 
 <Base title={m.explore_movies_title()}>
@@ -133,24 +161,12 @@ const viewMode: "grid" | "list" = viewModes?.movies === "list" ? "list" : "grid"
           id="explore-movie-filters"
           basePath="/movies"
           extraParams={{ category }}
-          sections={[
-            { key: "genre", label: m.filter_genre(), options: sortByLabel(MOVIE_GENRES.map((g) => ({ value: g, label: genreLabel(g) }))), selected: genre, excluded: excludedGenres, tristate: true },
-            { key: "year", label: m.filter_year(), options: years.map((y) => ({ value: String(y), label: String(y) })), selected: year.map(String) },
-            { key: "min_rating", label: m.filter_rating(), options: [9, 8, 7, 6, 5].map((r) => ({ value: String(r), label: m.filter_rating_min_stars({ rating: r }) })), selected: minRating ? [String(minRating)] : [], multi: false },
-            ...(user ? [
-              { key: "collection", label: m.filter_collection(), options: [{ value: "in", label: m.filter_in_my_collection() }, { value: "out", label: m.filter_not_in_my_collection() }], selected: collection },
-              { key: "watch", label: m.filter_watched(), options: [{ value: "watched", label: m.filter_watched_option() }, { value: "unwatched", label: m.filter_unwatched_option() }], selected: watch },
-              { key: "my_rating", label: m.filter_my_rating(), options: MY_RATING_OPTIONS, selected: myRating.map(String) },
-              { key: "dropped", label: m.filter_dropped(), multi: false, options: [{ value: "out", label: m.filter_not_dropped_option() }, { value: "in", label: m.filter_dropped_option() }], selected: dropped },
-            ] : []),
-            ...(hasRadarr ? [{ key: "arr", label: "Radarr", options: [{ value: "added", label: m.filter_in_radarr() }, { value: "notadded", label: m.filter_not_in_radarr() }], selected: arr }] : []),
-            { key: "lang", label: m.filter_language(), options: LANGUAGES, selected: langs, excluded: excludedLangs, tristate: true },
-            { key: "in_list", label: m.filter_lists(), options: [{ value: "in", label: m.filter_in_a_list() }, { value: "out", label: m.filter_not_in_a_list() }], selected: inList },
-          ]}
+          sections={filterSections}
         />
       </div>
     )}
   </div>
+  {hasTmdbKey && <ActiveFilterChips sections={filterSections} class="-mt-6 mb-6" />}
 
   {!hasTmdbKey ? (
     <div class="p-12 bg-zinc-900/50 border border-zinc-800 rounded-2xl text-center">

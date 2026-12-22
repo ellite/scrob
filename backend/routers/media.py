@@ -42,6 +42,10 @@ from core.identity import find_media
 from core.watch_stats import get_watch_stats
 from core.limiter import limiter
 from core.networks import search_curated_networks
+from core.range_filter import (
+    NO_RANGE, in_range, my_rating_range, range_clauses, rating_range, runtime_range,
+    tmdb_date_bounds, year_clauses, year_range,
+)
 from core.rewatch import get_active_rewatches_for_shows
 from models.rewatch import ShowRewatch, RewatchProgress
 from core.translations import (
@@ -967,6 +971,15 @@ async def list_media(
     my_rating: list[MyRatingValue] = Query(default=[]),
     # in_list = in|out: membership of any of the user's lists (#255).
     in_list: str | None = Query(None),
+    # Range sliders (core.range_filter). Annotated so direct calls get None.
+    year_from: Annotated[int | None, Query(ge=1, le=9999)] = None,
+    year_to: Annotated[int | None, Query(ge=1, le=9999)] = None,
+    rating_from: Annotated[float | None, Query(ge=0, le=10, allow_inf_nan=False)] = None,
+    rating_to: Annotated[float | None, Query(ge=0, le=10, allow_inf_nan=False)] = None,
+    runtime_from: Annotated[int | None, Query(ge=0, le=10000)] = None,
+    runtime_to: Annotated[int | None, Query(ge=0, le=10000)] = None,
+    my_rating_from: Annotated[int | None, Query(ge=1, le=10)] = None,
+    my_rating_to: Annotated[int | None, Query(ge=1, le=10)] = None,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user_or_api_key),
 ):
@@ -998,6 +1011,15 @@ async def list_media(
             my_rating_value_sql(Rating.rating).in_(my_rating),
         )
         filters.append(Media.id.in_(rated_media_ids))
+    filters += year_clauses(Media.release_date, year_range(year_from, year_to))
+    filters += range_clauses(Media.tmdb_rating, rating_range(rating_from, rating_to))
+    filters += range_clauses(Media.runtime, runtime_range(runtime_from, runtime_to))
+    if (my_bounds := my_rating_range(my_rating_from, my_rating_to)) != NO_RANGE:
+        filters.append(Media.id.in_(select(Rating.media_id).where(
+            Rating.user_id == current_user.id,
+            Rating.season_number.is_(None),
+            *range_clauses(my_rating_value_sql(Rating.rating), my_bounds),
+        )))
     watched_states = set(watched)
     if watched_states and watched_states != {"watched", "unwatched"}:
         watched_exists = (
@@ -2310,7 +2332,7 @@ _DROPPED_CHECKS = {
 def _apply_local_filters(
     items: list[dict], collection: list[str], watch: list[str], arr: list[str], year: list[int] | None = None,
     in_list: list[str] | None = None, my_rating: list[int] | None = None,
-    dropped: list[str] | None = None,
+    dropped: list[str] | None = None, my_rating_bounds=NO_RANGE,
 ) -> list[dict]:
     """Local-only filters get_tmdb_list applies after TMDB enrichment.
 
@@ -2342,6 +2364,11 @@ def _apply_local_filters(
         items = [
             i for i in items
             if i.get("user_rating") is not None and my_rating_value(i["user_rating"]) in wanted_ratings
+        ]
+    if my_rating_bounds != NO_RANGE:
+        items = [
+            i for i in items
+            if i.get("user_rating") is not None and in_range(my_rating_value(i["user_rating"]), my_rating_bounds)
         ]
     return items
 
@@ -2406,9 +2433,25 @@ async def get_tmdb_list(
     my_rating: list[MyRatingValue] = Query(default=[]),
     # dropped = in|out: titles you dropped (#532).
     dropped: list[str] = Query(default=[]),
+    # Range sliders (core.range_filter). Year, TMDB rating and runtime go to
+    # TMDB discover; My Rating is a local filter like my_rating above.
+    year_from: Annotated[int | None, Query(ge=1, le=9999)] = None,
+    year_to: Annotated[int | None, Query(ge=1, le=9999)] = None,
+    rating_from: Annotated[float | None, Query(ge=0, le=10, allow_inf_nan=False)] = None,
+    rating_to: Annotated[float | None, Query(ge=0, le=10, allow_inf_nan=False)] = None,
+    runtime_from: Annotated[int | None, Query(ge=0, le=10000)] = None,
+    runtime_to: Annotated[int | None, Query(ge=0, le=10000)] = None,
+    my_rating_from: Annotated[int | None, Query(ge=1, le=10)] = None,
+    my_rating_to: Annotated[int | None, Query(ge=1, le=10)] = None,
     db: AsyncSession = Depends(get_db),
     current_user: User | None = Depends(get_optional_user_or_api_key),
 ):
+    release_dates = tmdb_date_bounds(year_range(year_from, year_to))
+    # min_rating (the older single-value filter) is the lower end when no
+    # rating_from is given.
+    rating_bounds = rating_range(rating_from, rating_to, min_rating)
+    runtime_bounds = runtime_range(runtime_from, runtime_to)
+    my_rating_bounds = my_rating_range(my_rating_from, my_rating_to)
     if current_user is None:
         # Anonymous browsing is only allowed when the admin has opted in and a
         # global TMDB key is actually set - mirrors the check in
@@ -2421,6 +2464,7 @@ async def get_tmdb_list(
         tmdb_key = gs.tmdb_api_key
         # No personal library/watch history to filter on without a user.
         collection, watch, arr, my_rating, dropped = [], [], [], [], []
+        my_rating_bounds = NO_RANGE
     else:
         tmdb_key = await get_user_tmdb_key(db, current_user.id)
 
@@ -2441,7 +2485,8 @@ async def get_tmdb_list(
         # A network/company constraint always goes through discover (there's no
         # "popular titles on network X" list endpoint).
         by_studio = network is not None or company is not None
-        has_filters = bool(genre or exclude_genre or min_rating or status or original_language) or by_studio
+        has_ranges = any(b != NO_RANGE for b in (release_dates, rating_bounds, runtime_bounds))
+        has_filters = bool(genre or exclude_genre or status or original_language) or by_studio or has_ranges
 
         # Explore cards render straight from these TMDB responses, so ask TMDB
         # for the user's Metadata Language directly - detail pages and list
@@ -2463,11 +2508,12 @@ async def get_tmdb_list(
                     return await tmdb.discover_movies(
                         page=fetch_page, genre_ids=genre_ids or None,
                         without_genre_ids=without_ids or None,
-                        min_rating=min_rating, sort_by=sort_by,
+                        rating_bounds=rating_bounds, sort_by=sort_by,
                         vote_count_min=studio_vote_min,
                         with_original_language=original_language,
                         with_companies=company, api_key=tmdb_key,
                         language=metadata_lang,
+                        date_bounds=release_dates, runtime_bounds=runtime_bounds,
                     )
                 genre_ids = [TV_GENRE_IDS[g] for g in genre if g in TV_GENRE_IDS]
                 without_ids = [TV_GENRE_IDS[g] for g in exclude_genre if g in TV_GENRE_IDS]
@@ -2475,11 +2521,12 @@ async def get_tmdb_list(
                 return await tmdb.discover_shows(
                     page=fetch_page, genre_ids=genre_ids or None,
                     without_genre_ids=without_ids or None,
-                    min_rating=min_rating, sort_by=sort_by,
+                    rating_bounds=rating_bounds, sort_by=sort_by,
                     vote_count_min=studio_vote_min,
                     status=status_id, with_original_language=original_language,
                     with_networks=network, with_companies=company,
                     api_key=tmdb_key, language=metadata_lang,
+                    date_bounds=release_dates, runtime_bounds=runtime_bounds,
                 )
             if type == MediaType.movie:
                 if category == "top_rated":
@@ -2556,7 +2603,8 @@ async def get_tmdb_list(
             dropped_movies, dropped_shows = await _dropped_tmdb_ids(db, current_user.id)
             dropped_ids = dropped_movies if type == MediaType.movie else dropped_shows
 
-        if not (collection or watch or arr or year or in_list or excluded_languages or my_rating or dropped):
+        if not (collection or watch or arr or year or in_list or excluded_languages or my_rating or dropped
+                or my_rating_bounds != NO_RANGE):
             data = await _fetch_tmdb_page(page)
             enriched = await _build_enriched(data.get("results", []))
             return {
@@ -2602,7 +2650,9 @@ async def get_tmdb_list(
                 enriched = await _build_enriched(batch_results)
                 for item in enriched:
                     item["dropped"] = item.get("tmdb_id") in dropped_ids
-                matched.extend(_apply_local_filters(enriched, collection, watch, arr, year, in_list, my_rating, dropped))
+                matched.extend(_apply_local_filters(
+                    enriched, collection, watch, arr, year, in_list, my_rating, dropped, my_rating_bounds,
+                ))
             scan_page = batch_end + 1
             if total_tmdb_pages is not None and scan_page > total_tmdb_pages:
                 break

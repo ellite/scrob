@@ -526,6 +526,20 @@ async def get_show_recommendations(show_id: int, api_key: str = None) -> dict:
     return await _get(f"{TMDB_BASE}/tv/{show_id}/recommendations", headers=get_headers(api_key))
 
 
+def _add_range_params(params: dict, date_field: str, date_bounds, rating_bounds, runtime_bounds) -> None:
+    """Discover .gte/.lte params for the filter-panel ranges; open ends are left out."""
+    for field, bounds in ((date_field, date_bounds), ("vote_average", rating_bounds), ("with_runtime", runtime_bounds)):
+        low, high = bounds or (None, None)
+        if field == "with_runtime" and high is not None and low is None:
+            # TMDB stores an unknown runtime as 0, which "up to N minutes"
+            # would otherwise include.
+            low = 1
+        if low is not None:
+            params[f"{field}.gte"] = low
+        if high is not None:
+            params[f"{field}.lte"] = high
+
+
 async def discover_movies(
     page: int = 1,
     genre_id: int | None = None,
@@ -542,6 +556,10 @@ async def discover_movies(
     with_companies: int | None = None,
     api_key: str = None,
     language: str | None = None,
+    # (low, high) ranges from core.range_filter, None for an open end.
+    rating_bounds: tuple | None = None,
+    date_bounds: tuple | None = None,
+    runtime_bounds: tuple | None = None,
 ) -> dict:
     params: dict = {
         "page": page,
@@ -559,6 +577,7 @@ async def discover_movies(
         params["primary_release_year"] = year
     if min_rating:
         params["vote_average.gte"] = min_rating
+    _add_range_params(params, "primary_release_date", date_bounds, rating_bounds, runtime_bounds)
     if vote_count_max is not None:
         params["vote_count.lte"] = vote_count_max
     if watch_provider_id is not None:
@@ -591,6 +610,11 @@ async def discover_shows(
     with_companies: int | None = None,
     api_key: str = None,
     language: str | None = None,
+    # (low, high) ranges from core.range_filter, None for an open end. For
+    # TV, TMDB's with_runtime is the episode runtime.
+    rating_bounds: tuple | None = None,
+    date_bounds: tuple | None = None,
+    runtime_bounds: tuple | None = None,
 ) -> dict:
     params: dict = {
         "page": page,
@@ -608,6 +632,7 @@ async def discover_shows(
         params["first_air_date_year"] = year
     if min_rating:
         params["vote_average.gte"] = min_rating
+    _add_range_params(params, "first_air_date", date_bounds, rating_bounds, runtime_bounds)
     if vote_count_max is not None:
         params["vote_count.lte"] = vote_count_max
     if status is not None:

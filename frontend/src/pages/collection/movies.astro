@@ -3,10 +3,13 @@ import Base from "../../layouts/Base.astro";
 import MediaCard from "../../components/MediaCard.astro";
 import Pagination from "../../components/Pagination.astro";
 import FilterPanel from "../../components/FilterPanel.astro";
+import ActiveFilterChips from "../../components/ActiveFilterChips.astro";
 import SortButton from "../../components/SortButton.astro";
 import { api } from "../../lib/api";
 import { MY_RATING_OPTIONS, parseMyRating } from "../../lib/my-rating";
 import { formatNumber } from "../../lib/format";
+import { appendRange, rangeApiParams } from "../../lib/rangeFilters";
+import { myRatingRangeSection, ratingRangeSection, runtimeRangeSection, yearRangeSection } from "../../lib/rangeSections";
 import { genreLabel, sortByLabel } from "../../lib/labels";
 import { m } from "../../paraglide/messages.js";
 export const prerender = false;
@@ -29,6 +32,18 @@ const page = Number(Astro.url.searchParams.get("page") ?? 1);
 const { token } = Astro.locals;
 Astro.response.headers.set("Cache-Control", "no-store");
 
+// Range sliders. The year slider spans the years in the library.
+const libraryYears = (await api.media.years("movie", token).catch(() => ({ years: [] as number[] }))).years ?? [];
+const yearRange = yearRangeSection(
+  Astro.url,
+  libraryYears.length ? Math.min(...libraryYears) : 1900,
+  libraryYears.length ? Math.max(...libraryYears) : new Date().getFullYear(),
+);
+const ratingRange = ratingRangeSection(Astro.url);
+const runtimeRange = runtimeRangeSection(Astro.url, "movie");
+const myRatingRange = myRatingRangeSection(Astro.url);
+const ranges = rangeApiParams(yearRange, ratingRange, runtimeRange, myRatingRange);
+
 const data = await api.media.list({
   type: "movie",
   sort,
@@ -38,6 +53,7 @@ const data = await api.media.list({
   watched,
   ...(inList ? { in_list: inList } : {}),
   ...(myRating.length ? { my_rating: myRating } : {}),
+  ...ranges,
 }, token);
 
 const MOVIE_GENRES = [
@@ -46,7 +62,7 @@ const MOVIE_GENRES = [
   "Romance", "Science Fiction", "Thriller", "War", "Western",
 ];
 
-const hasFilters = genres.length > 0 || years.length > 0 || watched.length > 0 || !!inList || myRating.length > 0;
+const hasFilters = genres.length > 0 || years.length > 0 || watched.length > 0 || !!inList || myRating.length > 0 || Object.keys(ranges).length > 0;
 
 // Build base URL preserving active filters (without page)
 const baseParams = new URLSearchParams();
@@ -56,7 +72,23 @@ years.forEach((y) => baseParams.append("year", String(y)));
 watched.forEach((w) => baseParams.append("watched", w));
 if (inList) baseParams.set("in_list", inList);
 myRating.forEach((rating) => baseParams.append("my_rating", String(rating)));
+[yearRange, ratingRange, runtimeRange, myRatingRange].forEach((r) => appendRange(baseParams, r));
 const baseUrl = `/collection/movies?${baseParams.toString()}`;
+
+// One list for the filter panel and the active-filter chips.
+const filterSections = [
+  { key: "genre", label: m.filter_genre(), options: sortByLabel(MOVIE_GENRES.map((g) => ({ value: g, label: genreLabel(g) }))), selected: genres },
+  yearRange,
+  // Single years from an older ?year= link stay visible until cleared.
+  ...(years.length ? [{ key: "year", label: m.filter_year(), selected: years.map(String), dynamic: true, endpoint: "/api/proxy/media/years?type=movie" }] : []),
+  ratingRange,
+  runtimeRange,
+  { key: "watched", label: m.filter_watched(), options: [{ value: "watched", label: m.filter_watched_option() }, { value: "unwatched", label: m.filter_unwatched_option() }], selected: watched },
+  { key: "in_list", label: m.filter_lists(), options: [{ value: "in", label: m.filter_in_a_list() }, { value: "out", label: m.filter_not_in_a_list() }], selected: inList ? [inList] : [], multi: false },
+  myRatingRange,
+  // Single My Rating values (#490) stay available from an older link.
+  ...(myRating.length ? [{ key: "my_rating", label: m.filter_my_rating(), options: MY_RATING_OPTIONS, selected: myRating.map(String) }] : []),
+];
 ---
 
 <Base title={m.collection_my_movies()}>
@@ -88,16 +120,11 @@ const baseUrl = `/collection/movies?${baseParams.toString()}`;
         id="movie-filters"
         basePath="/collection/movies"
         currentSort={sort}
-        sections={[
-          { key: "genre", label: m.filter_genre(), options: sortByLabel(MOVIE_GENRES.map((g) => ({ value: g, label: genreLabel(g) }))), selected: genres },
-          { key: "year", label: m.filter_year(), selected: years.map(String), dynamic: true, endpoint: "/api/proxy/media/years?type=movie" },
-          { key: "watched", label: m.filter_watched(), options: [{ value: "watched", label: m.filter_watched_option() }, { value: "unwatched", label: m.filter_unwatched_option() }], selected: watched },
-          { key: "in_list", label: m.filter_lists(), options: [{ value: "in", label: m.filter_in_a_list() }, { value: "out", label: m.filter_not_in_a_list() }], selected: inList ? [inList] : [], multi: false },
-          { key: "my_rating", label: m.filter_my_rating(), options: MY_RATING_OPTIONS, selected: myRating.map(String) },
-        ]}
+        sections={filterSections}
       />
     </div>
   </div>
+  <ActiveFilterChips sections={filterSections} class="-mt-6 mb-6" />
 
   {data.results.length === 0 ? (
     <div class="bg-zinc-900/50 rounded-2xl p-12 text-center border border-dashed border-zinc-800">
