@@ -946,6 +946,8 @@
   "next_up_empty": "No hay próximos episodios.",
   "next_up_empty_hint": "Empieza a ver una serie para que sus próximos episodios aparezcan aquí.",
   "next_up_restore": "Restaurar en Próximos episodios",
+  "next_up_label_new_season": "Nueva temporada",
+  "next_up_label_season_finale": "Final de temporada",
   "next_up_hide_or_drop": "Ocultar o abandonar esta serie",
   "next_up_refresh_progress": [
     {

@@ -6,7 +6,7 @@ import CardActionBar from "./CardActionBar.astro";
 import { spoiler } from "../lib/spoilers";
 import PosterFallback from "./PosterFallback.astro";
 import { episodeHref } from "../lib/episodeHref";
-import { episodeCode } from "../lib/media-format";
+import { episodeCode, nextUpLabel } from "../lib/media-format";
 import { m } from "../paraglide/messages.js";
 import { formatNumber, formatRating } from "../lib/format";
 import { ratingContext, cardTarget, shortKey, cardBadgeHtml } from "../lib/externalRatings";
@@ -40,6 +40,7 @@ const isEpisode = item.type === "episode";
 const isSeason = item.type === "series" && item.season_number != null;
 const isSeries = (item.type === "series" && item.season_number == null) || (item.type === "episode" && !item.season_number && !item.id);
 const sxe = isEpisode ? episodeCode(item) : null;
+const statusLabel = isEpisode ? nextUpLabel(item.next_up_label) : null;
 // #150: an unwatched episode's title and rating are spoiler-prone.
 const epSpoiler = (kind: "title" | "rating") => (isEpisode ? spoiler(watched, kind) : undefined);
 
@@ -197,6 +198,7 @@ const inLibrary = item.in_library ?? false;
           {isPerson ? m.common_person() : isCollection ? m.common_collection() : isSeason ? m.media_season_number({ number: item.season_number! }) : isSeries ? m.common_show() : (item.type === 'episode' ? m.common_episode() : item.type === 'movie' ? m.common_movie() : item.type)}
         </span>
       </div>
+      {statusLabel && <span class={`inline-block text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border whitespace-nowrap mt-1.5 ${statusLabel.classes}`}>{statusLabel.text}</span>}
     </a>
   ) : (
     <div class="block p-3 bg-gradient-to-b from-zinc-900 to-zinc-950 flex-1">

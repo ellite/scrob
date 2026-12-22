@@ -4,7 +4,7 @@ import { tmdbImageUrl } from "../lib/api";
 import CardActionBar from "./CardActionBar.astro";
 import PosterFallback from "./PosterFallback.astro";
 import { episodeHref } from "../lib/episodeHref";
-import { episodeCode } from "../lib/media-format";
+import { episodeCode, nextUpLabel } from "../lib/media-format";
 import { m } from "../paraglide/messages.js";
 
 interface Props {
@@ -14,6 +14,7 @@ interface Props {
 const { item } = Astro.props;
 
 const sxe = episodeCode(item);
+const statusLabel = nextUpLabel(item.next_up_label);
 
 const isSeries = item.type === "series";
 
@@ -136,6 +137,7 @@ const collectionPct = item.collection_pct ?? (inLibrary ? 100 : 0);
         {item.title}
       </h3>
       {sxe && <span class="text-[11px] font-bold text-blue-400 tracking-wide mt-0.5 block">{sxe}</span>}
+      {statusLabel && <span class={`inline-block text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border whitespace-nowrap mt-1 ${statusLabel.classes}`}>{statusLabel.text}</span>}
     </a>
   ) : (
     <div class="block p-3 bg-gradient-to-b from-zinc-900 to-zinc-950 flex-1">
