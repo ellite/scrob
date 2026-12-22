@@ -15,6 +15,11 @@ _library = LibraryCache("Sonarr", _LIBRARY_TTL, _LIBRARY_FAILURE_TTL, _LIBRARY_M
 _LIBRARY_CACHE: Dict[str, tuple] = _library.store
 
 
+def forget_failed_library(url: str, token: str) -> None:
+    """Drop a cached download failure for this connection (startup prewarm)."""
+    _library.forget_failure(f"{url.rstrip('/')}|{token}")
+
+
 async def _get_library(url: str, token: str) -> Optional[Tuple[Set[int], Set[int], Set[int], Set[int]]]:
     """(tmdb ids, tvdb ids, monitored tmdb ids, monitored tvdb ids) of every
     series in Sonarr, cached per server; None on failure. tmdbId only exists

@@ -21,6 +21,7 @@ from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
 from core.limiter import limiter
+from core.arr_prewarm import start_arr_prewarm
 
 from sqlalchemy import or_, select, update, delete, func
 from models.sync import SyncJob, SyncStatus
@@ -826,9 +827,16 @@ async def lifespan(app: FastAPI):
     emby_progress_task = asyncio.create_task(_emby_progress_poller())
     show_metadata_task = asyncio.create_task(_show_metadata_refresher())
     simkl_token_task = asyncio.create_task(_simkl_token_refresher())
+    # Scheduled, not awaited - startup and /health never wait for Radarr/Sonarr.
+    arr_prewarm_task = start_arr_prewarm(async_session)
 
     yield
 
+    arr_prewarm_task.cancel()
+    try:
+        await arr_prewarm_task
+    except asyncio.CancelledError:
+        pass
     simkl_token_task.cancel()
     try:
         await simkl_token_task
