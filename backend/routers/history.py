@@ -1070,9 +1070,12 @@ def _last_watched_per_show_stmt(watch_filters: list, by_recent: bool = False):
 
     By default the position is the furthest watched episode. With by_recent it
     is the most recently watched one (the furthest among ties, or when nothing
-    is timestamped, because NULL watched_at sorts last)."""
+    is timestamped, because NULL watched_at sorts last). A special only counts
+    as that position when nothing else of the show was watched: following one
+    would suggest S01E01 again (#640)."""
     ordering = [Media.show_id]
     if by_recent:
+        ordering.append(Media.season_number == 0)  # false sorts first
         ordering.append(WatchEvent.watched_at.desc().nulls_last())
     ordering += [desc(Media.season_number), desc(Media.episode_number)]
     return (
@@ -1145,6 +1148,27 @@ def _has_aired(release_date: str | None, today: date) -> bool:
     it's treated as aired rather than hidden. See _has_confirmed_air_date for
     the opposite case."""
     return not release_date or release_date <= today.isoformat()
+
+
+def _show_in_next_up(m, include_hidden: bool, hidden_set: set, dropped_show_ids: set, today: date) -> bool:
+    """Whether a next-episode candidate belongs on Next Up.
+
+    include_hidden only bypasses the hidden/dropped check (the Next Up page asks
+    for hidden shows so it can toggle them client-side); it must never bypass
+    the air-date checks, or unaired episodes leak onto the page (#633).
+    """
+    if not include_hidden and (m.show_id in hidden_set or m.show_id in dropped_show_ids):
+        return False
+    # Don't surface an episode that hasn't aired yet — the immediately-next
+    # episode for the show, not a later one, so we simply show nothing for
+    # this show until it airs rather than skipping ahead. An episode with
+    # no air date at all (a renewal placeholder TMDB hasn't dated yet) is
+    # treated the same as "not aired" here, not "assume it's fine" (#111).
+    if not _has_confirmed_air_date(m.release_date, today):
+        return False
+    # A stored date that already passed can be stale: TMDB may since have
+    # delayed the episode, which the show's next_episode_to_air reveals (#599).
+    return not _snapshot_says_unaired(m.show, m.season_number, m.episode_number, today)
 
 
 def _has_confirmed_air_date(release_date: str | None, today: date) -> bool:
@@ -1835,16 +1859,7 @@ async def get_next_up(
     )
     next_up = [
         m for m in next_per_show.values()
-        if include_hidden or (m.show_id not in hidden_set and m.show_id not in dropped_show_ids)
-        # Don't surface an episode that hasn't aired yet — the immediately-next
-        # episode for the show, not a later one, so we simply show nothing for
-        # this show until it airs rather than skipping ahead. An episode with
-        # no air date at all (a renewal placeholder TMDB hasn't dated yet) is
-        # treated the same as "not aired" here, not "assume it's fine" (#111).
-        and _has_confirmed_air_date(m.release_date, today)
-        # A stored date that already passed can be stale: TMDB may since have
-        # delayed the episode, which the show's next_episode_to_air reveals (#599).
-        and not _snapshot_says_unaired(m.show, m.season_number, m.episode_number, today)
+        if _show_in_next_up(m, include_hidden, hidden_set, dropped_show_ids, today)
     ]
     next_up.sort(key=lambda m: last_watched_at.get(m.show_id) or datetime.min, reverse=True)
     if limit is not None:
@@ -4078,6 +4093,42 @@ async def dismiss_session(
     )
     await db.commit()
     return {"status": "ok"}
+
+
+# How long a webhook-driven session may go without an event before it is
+# assumed to have lost its stop (#655). A playing session gets the rest of its
+# runtime plus this grace, since some players report nothing between play and
+# stop; without a known runtime, or while paused, a flat limit applies.
+_STALE_PLAYING_GRACE = timedelta(hours=1)
+_STALE_UNKNOWN_RUNTIME = timedelta(hours=6)
+_STALE_PAUSED = timedelta(hours=24)
+
+
+def _is_stale_session(session: PlaybackSession, runtime_minutes: int | None, now: datetime) -> bool:
+    if session.state == "paused":
+        limit = _STALE_PAUSED
+    elif runtime_minutes:
+        remaining = max(0.0, 1.0 - (session.progress_percent or 0.0))
+        limit = timedelta(minutes=runtime_minutes * remaining) + _STALE_PLAYING_GRACE
+    else:
+        limit = _STALE_UNKNOWN_RUNTIME
+    return now - session.updated_at > limit
+
+
+async def expire_stale_sessions(db: AsyncSession) -> None:
+    """Drop webhook sessions that stopped getting updates. Manual sessions are
+    left to auto_complete_manual_sessions and the user."""
+    now = utcnow()
+    result = await db.execute(
+        select(PlaybackSession, Media)
+        .join(Media, Media.id == PlaybackSession.media_id)
+        .where(PlaybackSession.source != "manual")
+    )
+    stale = [s.id for s, media in result.all() if _is_stale_session(s, _effective_runtime(media), now)]
+    if not stale:
+        return
+    await db.execute(delete(PlaybackSession).where(PlaybackSession.id.in_(stale)))
+    await db.commit()
 
 
 async def auto_complete_manual_sessions(db: AsyncSession) -> None:

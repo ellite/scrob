@@ -624,7 +624,35 @@ async def _get_or_open_session(
         if not existing:
             raise
         return existing
+    await _close_superseded_sessions(db, session_key, source, user_id, media_id)
     return session
+
+
+async def _close_superseded_sessions(
+    db: AsyncSession,
+    session_key: str,
+    source: str,
+    user_id: int,
+    media_id: int,
+) -> None:
+    """A new session replaces any older one for the same title from the same
+    source, which a player that never sent its stop leaves behind (#655).
+
+    Limited to keys of the same kind ("jellyfin:1:" and "jellyfin:scrobble:1:"
+    stay apart): _duplicated_by_full_connection relies on the full connection's
+    session surviving its scrobble-only twin (#312).
+    """
+    parts = session_key.split(":")
+    prefix = ":".join(parts[:3 if parts[1:2] == ["scrobble"] else 2]) + ":"
+    await db.execute(
+        delete(PlaybackSession).where(
+            PlaybackSession.user_id == user_id,
+            PlaybackSession.media_id == media_id,
+            PlaybackSession.source == source,
+            PlaybackSession.session_key != session_key,
+            PlaybackSession.session_key.startswith(prefix, autoescape=True),
+        )
+    )
 
 
 async def _push_stop_progress(db: AsyncSession, user_id: int, media_ids: list[int]) -> None:

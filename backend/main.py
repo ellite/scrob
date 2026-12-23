@@ -26,6 +26,7 @@ from sqlalchemy import or_, select, update, delete, func
 from models.sync import SyncJob, SyncStatus
 from core.job_retention import prune_old_sync_jobs
 from core import tmdb
+from core import tvdb
 from models.base import CollectionSource
 from models.playback_session import PlaybackSession
 
@@ -330,7 +331,7 @@ async def _auto_sync_scheduler():
 
 async def _manual_session_completer():
     from db import async_sessionmaker
-    from routers.history import auto_complete_manual_sessions
+    from routers.history import auto_complete_manual_sessions, expire_stale_sessions
 
     while True:
         await asyncio.sleep(60)
@@ -338,6 +339,7 @@ async def _manual_session_completer():
             async_session = async_sessionmaker(engine, expire_on_commit=False, class_=AsyncSession)
             async with async_session() as db:
                 await auto_complete_manual_sessions(db)
+                await expire_stale_sessions(db)
         except Exception as e:
             print(f"Manual session completer error: {e}")
 
@@ -817,6 +819,7 @@ async def lifespan(app: FastAPI):
             await db.rollback()
 
     tmdb.init_client()
+    tvdb.init_client()
     scheduler_task = asyncio.create_task(_auto_sync_scheduler())
     watchlist_task = asyncio.create_task(_watchlist_poller())
     manual_session_task = asyncio.create_task(_manual_session_completer())
@@ -858,6 +861,7 @@ async def lifespan(app: FastAPI):
     except asyncio.CancelledError:
         pass
     await tmdb.close_client()
+    await tvdb.close_client()
 
 from core.config import settings
 from core.timeutil import utcnow
