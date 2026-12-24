@@ -6,17 +6,29 @@ interface Props {
   collectionPct: number;
   watchPct: number;
   isSeries: boolean;
+  // Adds a fourth button that opens the shared rating popover (see canRateFromCard).
+  rateable?: boolean;
+  userRating?: number | null;
 }
 
 import { m } from "../paraglide/messages.js";
+import { formatRating } from "../lib/format";
+import { RATE_VALUE_CLASS } from "../lib/cardRateHeader";
 
-const { watched, inLists, inLibrary, collectionPct, watchPct, isSeries } = Astro.props;
+const { watched, inLists, inLibrary, collectionPct, watchPct, isSeries, rateable = false, userRating = null } = Astro.props;
 
 const watchActive = isSeries ? watchPct > 0 : watched;
 const collectActive = isSeries ? collectionPct > 0 : inLibrary;
+const rated = userRating != null;
+const ratingLabel = rated ? formatRating(userRating) : m.rating_rate();
+const labelCls = "text-[8px] font-bold uppercase tracking-wider leading-none";
+// With four buttons a word label no longer fits its button (about 40 px on
+// a card), so words become screen-reader text, like the detail page's bar
+// on mobile; numbers (percentages, the rating) stay visible.
+const wordCls = rateable ? "sr-only" : labelCls;
 ---
 
-<div class="grid grid-cols-3 flex-shrink-0">
+<div class={`grid ${rateable ? "grid-cols-4" : "grid-cols-3"} flex-shrink-0`}>
   <!-- Watched (green) -->
   <button
     data-action="watched"
@@ -30,7 +42,7 @@ const collectActive = isSeries ? collectionPct > 0 : inLibrary;
       <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/>
       <circle cx="12" cy="12" r="3" fill={watchActive ? "currentColor" : "none"}/>
     </svg>
-    <span class="text-[8px] font-bold uppercase tracking-wider leading-none">{isSeries ? `${watchPct}%` : m.card_watched()}</span>
+    <span class={isSeries ? labelCls : wordCls}>{isSeries ? `${watchPct}%` : m.card_watched()}</span>
   </button>
 
   <!-- Lists (sky) -->
@@ -49,7 +61,7 @@ const collectActive = isSeries ? collectionPct > 0 : inLibrary;
       <line x1="3" y1="12" x2="3.01" y2="12"/>
       <line x1="3" y1="18" x2="3.01" y2="18"/>
     </svg>
-    <span class="text-[8px] font-bold uppercase tracking-wider leading-none">{m.card_lists()}</span>
+    <span class={wordCls}>{m.card_lists()}</span>
   </button>
 
   <!-- Collected (purple) -->
@@ -59,7 +71,7 @@ const collectActive = isSeries ? collectionPct > 0 : inLibrary;
     data-collection-pct={String(collectionPct)}
     data-state={collectActive ? 'active' : 'inactive'}
     title={isSeries ? m.collection_pct_in_library({ pct: collectionPct }) : (inLibrary ? m.collection_remove() : m.collection_add())}
-    class={`flex flex-col items-center justify-center gap-1 py-2.5 transition-all cursor-pointer hover:brightness-125 ${collectActive ? 'bg-purple-500/20 text-purple-400' : 'bg-zinc-900 text-zinc-400 hover:bg-purple-500/10 hover:text-purple-400'}`}
+    class={`flex flex-col items-center justify-center gap-1 py-2.5 transition-all cursor-pointer ${rateable ? 'border-r border-zinc-800/60' : ''} hover:brightness-125 ${collectActive ? 'bg-purple-500/20 text-purple-400' : 'bg-zinc-900 text-zinc-400 hover:bg-purple-500/10 hover:text-purple-400'}`}
   >
     <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       <path d="m2 7 4.41-4.41A2 2 0 0 1 7.83 2h8.34a2 2 0 0 1 1.42.59L22 7"/>
@@ -67,6 +79,24 @@ const collectActive = isSeries ? collectionPct > 0 : inLibrary;
       <path d="M15 22v-4a3 3 0 0 0-6 0v4"/>
       <path d="M2 7h20"/>
     </svg>
-    <span class="text-[8px] font-bold uppercase tracking-wider leading-none">{isSeries ? `${collectionPct}%` : m.card_collected()}</span>
+    <span class={isSeries ? labelCls : wordCls}>{isSeries ? `${collectionPct}%` : m.card_collected()}</span>
   </button>
+
+  <!-- Rate (amber) - same popover as the detail page's Rate button -->
+  {rateable && (
+    <button
+      data-action="rate"
+      data-rate-compact="true"
+      data-user-rating={rated ? String(userRating) : ""}
+      data-state={rated ? "active" : "inactive"}
+      title={rated ? m.rating_your_rating_value({ rating: ratingLabel }) : m.rating_rate_this()}
+      class={`flex flex-col items-center justify-center gap-1 py-2.5 transition-all cursor-pointer hover:brightness-125 ${rated ? 'bg-amber-500/20 text-amber-400' : 'bg-zinc-900 text-zinc-400 hover:bg-amber-500/10 hover:text-amber-400'}`}
+    >
+      <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill={rated ? "currentColor" : "none"} stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>
+      </svg>
+      <span class="sr-only">{ratingLabel}</span>
+      {rated && <span class={RATE_VALUE_CLASS.card}>{ratingLabel}</span>}
+    </button>
+  )}
 </div>
