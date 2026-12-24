@@ -3,7 +3,9 @@ import Base from "../layouts/Base.astro";
 import HistoryCard from "../components/HistoryCard.astro";
 import HistoryShowGroup from "../components/HistoryShowGroup.astro";
 import Pagination from "../components/Pagination.astro";
+import FilterPanel from "../components/FilterPanel.astro";
 import { api, type HistoryScopeParams, type WatchEvent } from "../lib/api";
+import { MY_RATING_OPTIONS, parseMyRating } from "../lib/my-rating";
 import { formatDate } from "../lib/format";
 import { m } from "../paraglide/messages.js";
 import { getViewerTimeZone } from "../lib/viewerTimeZone";
@@ -22,21 +24,26 @@ const { token } = Astro.locals;
 const page = Number(Astro.url.searchParams.get("page") || 1);
 const type = Astro.url.searchParams.get("type") || undefined;
 const q = Astro.url.searchParams.get("q") || "";
+// #316: only plays of movies/episodes the user rated with one of these values.
+const myRating = parseMyRating(Astro.url);
 const isShowScope = fixedScope.show_tmdb_id != null || fixedScope.show_tvdb_id != null;
 const seasonParam = Astro.url.searchParams.get("season");
 const season = isShowScope && seasonParam !== null && /^\d+$/.test(seasonParam) ? Number(seasonParam) : undefined;
 const use24h = Astro.cookies.get("time_format_24h")?.value === "true";
 const timeZone = getViewerTimeZone(Astro.cookies);
 const condenseByShow = Astro.locals.settings?.condense_history_by_show === true;
+// The list request. Optional filters set their own key on their own line below,
+// so independent filters never edit the same line.
+const historyQuery: Parameters<typeof api.history.list>[0] = {
+  page, page_size: 40, type, q: q || undefined, ...fixedScope, ...(season !== undefined ? { season } : {}),
+};
 
+if (myRating.length) historyQuery.my_rating = myRating;
 const isScoped = Object.values(fixedScope).some((v) => v != null);
 let unavailable = false;
 let history: Awaited<ReturnType<typeof api.history.list>>;
 try {
-  history = await api.history.list(
-    { page, page_size: 40, type, q: q || undefined, ...fixedScope, ...(season !== undefined ? { season } : {}) },
-    token,
-  );
+  history = await api.history.list(historyQuery, token);
 } catch (e) {
   // A missing or private list (404/403) on a scoped page: say so instead of
   // a blank page. The plain /history page keeps failing loudly as before.
@@ -130,6 +137,7 @@ for (const date of dates) {
 
 // Builds a history URL for a given type/q/season combo, defaulting each to
 // the current page's value so a link only needs to say what it's changing.
+// The My Rating filter always carries over.
 const historyUrl = (overrides: { type?: string; q?: string; season?: number | null } = {}) => {
   const nextType = overrides.type !== undefined ? overrides.type : (type || "");
   const nextQ = overrides.q !== undefined ? overrides.q : q;
@@ -138,11 +146,18 @@ const historyUrl = (overrides: { type?: string; q?: string; season?: number | nu
   if (nextType) params.set("type", nextType);
   if (nextQ) params.set("q", nextQ);
   if (nextSeason != null) params.set("season", String(nextSeason));
+  myRating.forEach((rating) => params.append("my_rating", String(rating)));
   const qs = params.toString();
   return `${basePath}${qs ? `?${qs}` : ""}`;
 };
 
 const baseUrl = historyUrl();
+
+// "Clear filters" drops My Rating (and the search) but keeps tab and season.
+const clearFiltersParams = new URLSearchParams();
+if (type) clearFiltersParams.set("type", type);
+if (season !== undefined) clearFiltersParams.set("season", String(season));
+const clearFiltersUrl = `${basePath}${clearFiltersParams.toString() ?`?${clearFiltersParams}` : ""}`;
 ---
 
 <Base title={pageTitle}>
@@ -171,7 +186,7 @@ const baseUrl = historyUrl();
     )}
 
     <div class="flex flex-col md:flex-row md:items-center gap-3 mb-8">
-      <div class="flex items-center justify-between gap-3 md:contents">
+      <div class="flex flex-wrap items-center justify-between gap-3 md:contents">
         <div id="history-tabs" class={`flex gap-3 ${isShowScope ? "invisible" : ""}`}>
           <a
             href={historyUrl({ type: "" })}
@@ -192,18 +207,29 @@ const baseUrl = historyUrl();
             {m.common_shows()}
           </a>
         </div>
-        <button
-          id="history-select-toggle"
-          type="button"
-          class="md:ml-auto px-4 py-1.5 rounded-full text-sm font-medium transition active:scale-95 active:opacity-70 bg-zinc-800 text-zinc-400 hover:text-zinc-100 cursor-pointer"
-        >
-          {m.history_select()}
-        </button>
+        <div class="md:ml-auto flex items-center gap-3">
+          <FilterPanel
+            id="history-filters"
+            basePath={basePath}
+            extraParams={{ type: type || "", q, season: season !== undefined ? String(season) : "" }}
+            sections={[
+              { key: "my_rating", label: m.filter_my_rating(), options: MY_RATING_OPTIONS, selected: myRating.map(String) },
+            ]}
+          />
+          <button
+            id="history-select-toggle"
+            type="button"
+            class="px-4 py-1.5 rounded-full text-sm font-medium transition active:scale-95 active:opacity-70 bg-zinc-800 text-zinc-400 hover:text-zinc-100 cursor-pointer"
+          >
+            {m.history_select()}
+          </button>
+        </div>
       </div>
 
       <form action={basePath} method="GET" class="relative md:w-72">
         {type && <input type="hidden" name="type" value={type} />}
         {season !== undefined && <input type="hidden" name="season" value={season} />}
+        {myRating.map((rating) => <input type="hidden" name="my_rating" value={rating} />)}
         <svg id="history-search-icon" xmlns="http://www.w3.org/2000/svg" class="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500 pointer-events-none" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor">
           <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z" />
         </svg>
@@ -225,11 +251,13 @@ const baseUrl = historyUrl();
     <div id="history-results">
     {dates.length === 0 ? (
       <div class="bg-zinc-900/50 rounded-2xl p-12 text-center">
-        <div class="text-zinc-500 mb-2">{unavailable ? m.history_unavailable() : q ? m.history_no_results_for({ query: q }) : m.history_empty()}</div>
-        {(q || !backHref) && (
-          <a href={q ? historyUrl({ q: "" }) : "/"} class="text-blue-500 hover:text-blue-400 font-medium transition-colors">
-            {q ? m.history_clear_search() : m.history_go_discover()}
-          </a>
+        <div class="text-zinc-500 mb-2">{unavailable ? m.history_unavailable() : q ? m.history_no_results_for({ query: q }) : myRating.length ? m.history_no_filter_match() : m.history_empty()}</div>
+        {q ? (
+          <a href={historyUrl({ q: "" })} class="text-blue-500 hover:text-blue-400 font-medium transition-colors">{m.history_clear_search()}</a>
+        ) : myRating.length ? (
+          <a href={clearFiltersUrl} class="text-blue-500 hover:text-blue-400 font-medium transition-colors">{m.filters_clear()}</a>
+        ) : !backHref && (
+          <a href="/" class="text-blue-500 hover:text-blue-400 font-medium transition-colors">{m.history_go_discover()}</a>
         )}
       </div>
     ) : (
@@ -375,6 +403,11 @@ const baseUrl = historyUrl();
       // replaceState, not push - a history entry per keystroke would make
       // "back" useless.
       window.history.replaceState(null, '', url);
+      // Keep the filter panel's Apply in step with the new search term.
+      document.getElementById('history-filters')?.setAttribute(
+        'data-extra-params',
+        JSON.stringify({ type: params.get('type') || '', q: params.get('q') || '', season: params.get('season') || '' }),
+      );
       setLoading(false);
     }
 
