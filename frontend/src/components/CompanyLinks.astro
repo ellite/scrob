@@ -1,0 +1,24 @@
+---
+import { m } from "../paraglide/messages.js";
+import { companyLinks, type CompanyInput, type CompanyKind } from "../lib/companies";
+
+interface Props {
+  entries: readonly (CompanyInput | null | undefined)[] | null | undefined;
+  kind: CompanyKind;
+}
+
+const { entries, kind } = Astro.props;
+const companies = companyLinks(entries, kind);
+---
+{companies.length > 0 && (
+  <div class="flex flex-wrap items-center gap-2" data-company-links={kind}>
+    {companies.map(c => {
+      const inner = c.logo
+        ? <div class="logo-swatch backdrop-blur-sm p-3 rounded-xl border border-gray-200/60 flex items-center"><img src={c.logo} alt={c.name} title={c.name} class="h-5 max-w-[80px] object-contain" loading="lazy" /></div>
+        : <div class="bg-zinc-900/40 p-3 rounded-xl border border-zinc-800/50 backdrop-blur-sm flex items-center" title={c.name}><span class="text-zinc-400 text-xs font-semibold">{c.name}</span></div>;
+      return c.href
+        ? <a href={c.href} title={m.media_more_from_studio({ name: c.name })} class="transition hover:brightness-110">{inner}</a>
+        : inner;
+    })}
+  </div>
+)}
