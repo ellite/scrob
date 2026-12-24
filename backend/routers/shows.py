@@ -1465,6 +1465,7 @@ async def get_show(
             for ds, (total, collected, watched) in agg.items():
                 season_states[ds] = {
                     "in_library": collected > 0,
+                    "collected_count": collected,
                     "collection_pct": min(100, int((collected / total) * 100)) if total > 0 else 0,
                     "watched": watched >= total if total > 0 else False,
                     "watch_pct": min(100, int((watched / total) * 100)) if total > 0 else 0,
@@ -1483,6 +1484,7 @@ async def get_show(
                 # to be consistent with how total is calculated (unique episodes in season).
                 season_states[sn] = {
                     "in_library": collected > 0,
+                    "collected_count": collected,
                     "collection_pct": min(100, int((collected / total) * 100)) if total > 0 else 0,
                     "watched": watched >= total if total > 0 else False,
                     "watch_pct": min(100, int((watched / total) * 100)) if total > 0 else 0,
@@ -2955,6 +2957,7 @@ async def get_tvdb_show(
         effective_total = total if total > 0 else collected
         season_states[season_number_value] = {
             "in_library": collected > 0,
+            "collected_count": collected,
             "collection_pct": min(100, int((collected / effective_total) * 100)) if effective_total > 0 else 0,
             "watched": watched >= effective_total if effective_total > 0 else False,
             "watch_pct": min(100, int((watched / effective_total) * 100)) if effective_total > 0 else 0,

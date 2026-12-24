@@ -7,6 +7,7 @@ import { spoiler } from "../lib/spoilers";
 import PosterFallback from "./PosterFallback.astro";
 import { episodeHref } from "../lib/episodeHref";
 import { episodeCode } from "../lib/media-format";
+import { showStatusLabel } from "../lib/labels";
 import { m } from "../paraglide/messages.js";
 import { formatNumber, formatRating } from "../lib/format";
 import { ratingContext, cardTarget, shortKey, cardBadgeHtml } from "../lib/externalRatings";
@@ -40,6 +41,8 @@ const isEpisode = item.type === "episode";
 const isSeason = item.type === "series" && item.season_number != null;
 const isSeries = (item.type === "series" && item.season_number == null) || (item.type === "episode" && !item.season_number && !item.id);
 const sxe = isEpisode ? episodeCode(item) : null;
+// Airing status (Ended, Returning Series, ...) only for a whole show, never for a season or episode.
+const showStatus = item.type === "series" && item.season_number == null && item.status ? showStatusLabel(item.status) : null;
 // #150: an unwatched episode's title and rating are spoiler-prone.
 const epSpoiler = (kind: "title" | "rating") => (isEpisode ? spoiler(watched, kind) : undefined);
 
@@ -185,6 +188,7 @@ const inLibrary = item.in_library ?? false;
         <h3 class="text-xs font-medium text-zinc-400 truncate mb-0.5">{item.show_title}</h3>
       ) : null}
       <h3 class="text-sm font-bold text-zinc-100 truncate group-hover:text-blue-400 transition-colors leading-tight mb-1" data-spoiler={epSpoiler("title")}>{cardTitle}</h3>
+      {showStatus && <p data-show-status class="text-[11px] font-medium text-zinc-400 truncate mb-1">{showStatus}</p>}
       <div class="flex items-center justify-between">
         <div class="flex items-center gap-2">
           {sxe && <span class="text-[11px] font-bold text-blue-400 tracking-wide">{sxe}</span>}
@@ -204,6 +208,7 @@ const inLibrary = item.in_library ?? false;
         <h3 class="text-xs font-medium text-zinc-400 truncate mb-0.5">{item.show_title}</h3>
       ) : null}
       <h3 class="text-sm font-bold text-zinc-500 truncate leading-tight mb-1">{cardTitle}</h3>
+      {showStatus && <p data-show-status class="text-[11px] font-medium text-zinc-400 truncate mb-1">{showStatus}</p>}
       <div class="flex items-center justify-between">
         <div class="flex items-center gap-2">
           {sxe && <span class="text-[11px] font-bold text-zinc-400 tracking-wide">{sxe}</span>}
