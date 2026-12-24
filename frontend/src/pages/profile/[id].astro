@@ -241,7 +241,7 @@ function starFill(rating: number, star: number): "full" | "half" | "empty" {
                     {m.common_see_all()} <span class="group-hover/all:translate-x-1 transition-transform">→</span>
                   </a>
                 </div>
-                <div class="flex gap-3 overflow-x-auto pb-3 scrollbar-none">
+                <div class="media-row-dense media-row-dense--compact flex gap-3 overflow-x-auto pb-3 scrollbar-none">
                   {profile.recently_watched_movies.map((item) => {
                     const thumb = ratingPosterUrl(posterUrl(item.poster_path), item, Astro.locals.hasRpdbKey);
                     const href = mediaUrl(item.media_type, item.tmdb_id);
@@ -324,7 +324,7 @@ function starFill(rating: number, star: number): "full" | "half" | "empty" {
                     {m.common_see_all()} <span class="group-hover/all:translate-x-1 transition-transform">→</span>
                   </a>
                 </div>
-                <div class="flex gap-3 overflow-x-auto pb-3 scrollbar-none">
+                <div class="media-row-dense media-row-dense--compact flex gap-3 overflow-x-auto pb-3 scrollbar-none">
                   {profile.top_rated_movies.map((item) => {
                     const thumb = ratingPosterUrl(posterUrl(item.poster_path), item, Astro.locals.hasRpdbKey);
                     const href = mediaUrl(item.media_type, item.tmdb_id);
@@ -360,7 +360,7 @@ function starFill(rating: number, star: number): "full" | "half" | "empty" {
                     {m.common_see_all()} <span class="group-hover/all:translate-x-1 transition-transform">→</span>
                   </a>
                 </div>
-                <div class="flex gap-3 overflow-x-auto pb-3 scrollbar-none">
+                <div class="media-row-dense media-row-dense--compact flex gap-3 overflow-x-auto pb-3 scrollbar-none">
                   {profile.top_rated_shows.map((item) => {
                     const thumb = ratingPosterUrl(posterUrl(item.poster_path), item, Astro.locals.hasRpdbKey);
                     const href = mediaUrl(item.media_type, item.tmdb_id);
