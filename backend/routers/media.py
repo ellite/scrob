@@ -2369,6 +2369,69 @@ def _paginate_matches(matched: list[dict], page: int, page_size: int) -> tuple[l
     return page_items, total_pages
 
 
+# Explore's offer-type filter values, mapped to TMDB's
+# with_watch_monetization_types. "free" also covers ad-supported streams,
+# which TMDB keeps as a separate "ads" type.
+_WATCH_OFFER_TYPES = {
+    "flatrate": ["flatrate"],
+    "free": ["free", "ads"],
+    "rent": ["rent"],
+    "buy": ["buy"],
+}
+
+
+def _parse_watch_providers(values: list[str], saved: list) -> list[int]:
+    """TMDB watch-provider ids from the Explore provider filter. "mine" stands
+    for the streaming services saved in the user's profile. Anything that is
+    not a positive id is ignored, like unknown values in the other filters."""
+    ids: list[int] = []
+    for value in values:
+        value = (value or "").strip()
+        candidates = (saved or []) if value == "mine" else [value]
+        for candidate in candidates:
+            try:
+                pid = int(candidate)
+            except (TypeError, ValueError):
+                continue
+            if pid > 0 and pid not in ids:
+                ids.append(pid)
+    return ids
+
+
+async def _explore_watch_filter(
+    db: AsyncSession, current_user: User | None, provider: list[str], offer: list[str],
+) -> dict:
+    """discover kwargs for the Explore streaming filter, or {} when it is off.
+
+    TMDB discover matches providers and offer types within a single region,
+    so this uses the country from the user's profile - the same one the
+    Discover page's streaming rows use - and falls back to US like they do.
+    """
+    monetization: list[str] = []
+    for value in offer:
+        for t in _WATCH_OFFER_TYPES.get((value or "").strip().lower(), []):
+            if t not in monetization:
+                monetization.append(t)
+    if not provider and not monetization:
+        return {}
+    country, saved = None, []
+    if current_user is not None:
+        row = (await db.execute(
+            select(UserProfileData.country, UserProfileData.streaming_services)
+            .where(UserProfileData.user_id == current_user.id)
+        )).first()
+        if row:
+            country, saved = row[0], row[1] or []
+    provider_ids = _parse_watch_providers(provider, saved)
+    if not provider_ids and not monetization:
+        return {}
+    return {
+        "watch_provider_ids": provider_ids or None,
+        "watch_monetization_types": monetization or None,
+        "watch_region": country or "US",
+    }
+
+
 @router.get("/tmdb/list")
 async def get_tmdb_list(
     type: MediaType = Query(...),
@@ -2395,6 +2458,12 @@ async def get_tmdb_list(
     # /network/{id} and /studio/{id} browse pages.
     network: int | None = Query(None),
     company: int | None = Query(None),
+    # Streaming availability, pushed to TMDB discover (OR'd within each):
+    # provider = TMDB watch-provider ids or "mine" for the services saved in
+    # the profile; offer = flatrate|free|rent|buy. Matched in the profile's
+    # country, see _explore_watch_filter.
+    provider: list[str] = Query(default=[]),
+    offer: list[str] = Query(default=[]),
     # Local-state filters, applied after TMDB enrichment (OR'd within each,
     # same convention as genre above): collection = in|out,
     # watch = watched|unwatched|started, arr = added|notadded.
@@ -2441,7 +2510,8 @@ async def get_tmdb_list(
         # A network/company constraint always goes through discover (there's no
         # "popular titles on network X" list endpoint).
         by_studio = network is not None or company is not None
-        has_filters = bool(genre or exclude_genre or min_rating or status or original_language) or by_studio
+        watch_kwargs = await _explore_watch_filter(db, current_user, provider, offer)
+        has_filters = bool(genre or exclude_genre or min_rating or status or original_language or watch_kwargs) or by_studio
 
         # Explore cards render straight from these TMDB responses, so ask TMDB
         # for the user's Metadata Language directly - detail pages and list
@@ -2467,7 +2537,7 @@ async def get_tmdb_list(
                         vote_count_min=studio_vote_min,
                         with_original_language=original_language,
                         with_companies=company, api_key=tmdb_key,
-                        language=metadata_lang,
+                        language=metadata_lang, **watch_kwargs,
                     )
                 genre_ids = [TV_GENRE_IDS[g] for g in genre if g in TV_GENRE_IDS]
                 without_ids = [TV_GENRE_IDS[g] for g in exclude_genre if g in TV_GENRE_IDS]
@@ -2479,7 +2549,7 @@ async def get_tmdb_list(
                     vote_count_min=studio_vote_min,
                     status=status_id, with_original_language=original_language,
                     with_networks=network, with_companies=company,
-                    api_key=tmdb_key, language=metadata_lang,
+                    api_key=tmdb_key, language=metadata_lang, **watch_kwargs,
                 )
             if type == MediaType.movie:
                 if category == "top_rated":
