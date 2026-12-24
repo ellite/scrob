@@ -33,6 +33,7 @@ class List(Base):
     # BigInteger for the same reason as Comment.wetrakr_comment_id: WeTrakr's
     # own ids for some object types run past Postgres INTEGER's 32-bit range.
     wetrakr_list_id : Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
+    sort_order : Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     auto_remove_watched : Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     # Watches before this moment (when auto-removal was turned on) never remove
     # an item, unless the list opts into watches since each item was added.
