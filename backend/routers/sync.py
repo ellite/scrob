@@ -3577,13 +3577,18 @@ async def _backfill_plex_watch_history(
             await db.commit()
 
         we_res = await db.execute(
-            select(WatchEvent.id, WatchEvent.media_id, WatchEvent.watched_at, WatchEvent.provisional)
+            select(WatchEvent.id, WatchEvent.media_id, WatchEvent.watched_at, WatchEvent.provisional, WatchEvent.original_watched_at)
             .where(WatchEvent.user_id == user_id)
         )
         confirmed_watched_by_media: dict[int, set[datetime]] = defaultdict(set)
         # media_id -> list of (event_id, watched_at) still awaiting reconciliation
         provisional_by_media: dict[int, list[tuple[int, datetime]]] = defaultdict(list)
-        for event_id, media_id, watched_at, provisional in we_res:
+        # media_id -> times plays had before the user moved them to another
+        # date (#406). Plex still reports such a play at its own viewedAt.
+        original_by_media: dict[int, list[datetime]] = defaultdict(list)
+        for event_id, media_id, watched_at, provisional, original_watched_at in we_res:
+            if original_watched_at is not None:
+                original_by_media[media_id].append(original_watched_at)
             if watched_at is None:
                 continue
             if provisional:
@@ -3612,6 +3617,14 @@ async def _backfill_plex_watch_history(
             if not in_range:
                 return None
             return min(in_range, key=lambda c: abs((watched_at - c[1]).total_seconds()))
+
+        def _is_moved_play(media_id: int, watched_at: datetime) -> bool:
+            # The original may itself be a webhook's estimate (a play moved
+            # while still provisional), so it gets the webhook window.
+            return any(
+                abs((watched_at - original).total_seconds()) <= provisional_window.total_seconds()
+                for original in original_by_media.get(media_id, ())
+            )
 
         def _has_nearby_confirmed(media_id: int, watched_at: datetime) -> bool:
             candidates = confirmed_watched_by_media.get(media_id) or set()
@@ -3669,6 +3682,8 @@ async def _backfill_plex_watch_history(
 
             if watched_at in confirmed_watched_by_media.get(media_id, ()):
                 pass  # already recorded by a previous run of this same backfill
+            elif _is_moved_play(media_id, watched_at):
+                pass  # recorded, then moved to another date by the user
             elif (match := _closest_provisional(media_id, watched_at)) is not None:
                 # Confirm the webhook's estimate with Plex's authoritative time,
                 # rather than inserting a second row for the same play.
@@ -4696,13 +4711,16 @@ async def _apply_nuvio_watch_history(
     media_id_list = list(media_ids)
     for i in range(0, len(media_id_list), _MAX_IN_PARAMS):
         existing_result = await db.execute(
-            select(WatchEvent.media_id, WatchEvent.watched_at).where(
+            select(WatchEvent.media_id, WatchEvent.watched_at, WatchEvent.original_watched_at).where(
                 WatchEvent.user_id == user_id,
                 WatchEvent.media_id.in_(media_id_list[i : i + _MAX_IN_PARAMS]),
             )
         )
-        for existing_media_id, existing_watched_at in existing_result.all():
+        for existing_media_id, existing_watched_at, original_watched_at in existing_result.all():
             existing_by_media.setdefault(existing_media_id, []).append(existing_watched_at)
+            # A play moved to another date still exists at its old time on the source.
+            if original_watched_at is not None:
+                existing_by_media[existing_media_id].append(original_watched_at)
 
     window_minutes = await get_dedup_window_minutes(db, user_id)
     added_media_ids: set[int] = set()

@@ -446,14 +446,17 @@ async def _import_watched(
     stats: dict[str, int],
 ) -> set[int]:
     existing_result = await db.execute(
-        select(WatchEvent.media_id, WatchEvent.watched_at).where(
+        select(WatchEvent.media_id, WatchEvent.watched_at, WatchEvent.original_watched_at).where(
             WatchEvent.user_id == user_id,
             WatchEvent.completed.is_(True),
         )
     )
     existing: dict[int, list[datetime]] = defaultdict(list)
-    for media_id, watched_at in existing_result.all():
+    for media_id, watched_at, original_watched_at in existing_result.all():
         existing[media_id].append(watched_at)
+        # A play moved to another date is still known to MDBList at its old time.
+        if original_watched_at is not None:
+            existing[media_id].append(original_watched_at)
     changed: set[int] = set()
 
     # The user's configured duplicate-watch window (#390) only ever widens
