@@ -6,7 +6,10 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from models.media_translation import MediaTranslation
 from models.show_translation import ShowTranslation
+from models.media import Media
 from models.profile import UserProfileData
+from models.show import Show
+from core.sort_title import sort_title
 from core.timeutil import utcnow
 
 
@@ -76,12 +79,19 @@ async def upsert_media_translation(
     tagline: str | None = None,
     poster_path: str | None = None,
 ) -> None:
+    # Sort key in the translation's language; a title equal to the English
+    # one of the same row keeps English rules ("Die Hard" stays under D).
+    base_title = (await db.execute(
+        select(Media.title).where(Media.id == media_id)
+    )).scalar_one_or_none()
+    key = sort_title(title, language, base_title)
     stmt = (
         pg_insert(MediaTranslation)
         .values(
             media_id=media_id,
             language=language,
             title=title,
+            sort_title=key,
             overview=overview,
             tagline=tagline,
             poster_path=poster_path,
@@ -91,6 +101,7 @@ async def upsert_media_translation(
             index_elements=["media_id", "language"],
             set_={
                 "title": title,
+                "sort_title": key,
                 "overview": overview,
                 "tagline": tagline,
                 "poster_path": poster_path,
@@ -110,12 +121,18 @@ async def upsert_show_translation(
     tagline: str | None = None,
     poster_path: str | None = None,
 ) -> None:
+    # Same rule as upsert_media_translation, against the show's English title.
+    base_title = (await db.execute(
+        select(Show.title).where(Show.id == show_id)
+    )).scalar_one_or_none()
+    key = sort_title(title, language, base_title)
     stmt = (
         pg_insert(ShowTranslation)
         .values(
             show_id=show_id,
             language=language,
             title=title,
+            sort_title=key,
             overview=overview,
             tagline=tagline,
             poster_path=poster_path,
@@ -125,6 +142,7 @@ async def upsert_show_translation(
             index_elements=["show_id", "language"],
             set_={
                 "title": title,
+                "sort_title": key,
                 "overview": overview,
                 "tagline": tagline,
                 "poster_path": poster_path,

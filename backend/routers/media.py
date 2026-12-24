@@ -15,10 +15,11 @@ from starlette.background import BackgroundTask
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, or_, and_, delete, func, cast as sa_cast, Text, text
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import joinedload
+from sqlalchemy.orm import aliased, joinedload
 
 from db import get_db, AsyncSessionLocal
 from models.media import Media
+from models.media_translation import MediaTranslation
 from models.collection import Collection, CollectionFile
 from models.connections import MediaServerConnection
 from models.events import WatchEvent
@@ -50,6 +51,7 @@ from core.translations import (
     upsert_media_translation,
     apply_media_translations,
 )
+from core.sort_title import title_order
 from dependencies import get_current_user, get_current_user_or_api_key, get_optional_user_or_api_key, ANON_USER_ID, require_admin
 from models.users import User, UserSettings
 from models.show import Show as ShowModel
@@ -1055,11 +1057,22 @@ async def list_media(
             .order_by(Rating.rating.desc().nulls_last(), Media.tmdb_rating.desc().nulls_last(), Media.id.desc())
             .offset(offset).limit(page_size)
         )
+    elif sort == "title":
+        # A-Z without leading articles, by the title the user actually sees:
+        # the translated one in their metadata language, else the English one.
+        # (media_id, language) is unique, so the join adds no rows.
+        lang = await get_user_metadata_language(db, current_user.id)
+        title_query, translation = base_query, None
+        if lang:
+            translation = aliased(MediaTranslation)
+            title_query = base_query.outerjoin(
+                translation, and_(translation.media_id == Media.id, translation.language == lang))
+        order = title_order(Media, translation).asc()
+        query = title_query.order_by(order, Media.id.desc()).offset(offset).limit(page_size)
     else:
         sort_map = {
             "rating": Media.tmdb_rating.desc().nulls_last(),
             "release_date": Media.release_date.desc().nulls_last(),
-            "title": func.lower(Media.title).asc(),
             "created_at": Collection.added_at.desc(),
         }
         order = sort_map.get(sort, Collection.added_at.desc())
@@ -1374,7 +1387,7 @@ async def search_media(
             lib_q = lib_q.where(Media.media_type != MediaType.episode)
         count_result = await db.execute(select(func.count()).select_from(lib_q.subquery()))
         total = count_result.scalar_one()
-        lib_q = lib_q.order_by(Media.title).offset((page - 1) * PAGE_SIZE).limit(PAGE_SIZE)
+        lib_q = lib_q.order_by(title_order(Media), Media.id).offset((page - 1) * PAGE_SIZE).limit(PAGE_SIZE)
         items_result = await db.execute(lib_q)
         items = items_result.scalars().all()
         formatted = [format_media(m) for m in items]

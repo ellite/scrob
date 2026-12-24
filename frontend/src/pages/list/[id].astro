@@ -387,6 +387,7 @@ const sonarrUrl = `${origin}/api/proxy/sonarr-compat/${list?.id}`;
                 data-item-id={entry.id}
                 data-type={entry.media.type}
                 data-title={entry.media.title}
+                data-sort-title={entry.media.sort_title}
                 data-rating={entry.media.tmdb_rating ?? ""}
                 data-release-date={entry.media.release_date ?? ""}
                 data-added-at={entry.added_at}
@@ -695,7 +696,9 @@ const sonarrUrl = `${origin}/api/proxy/sonarr-compat/${list?.id}`;
     const cards = Array.from(grid.querySelectorAll(':scope > [data-item-id]'));
 
     const getters = {
-      title: (card) => card.getAttribute('data-title') ?? '',
+      // sort_title ignores leading articles and punctuation; cards without
+      // one fall back to the plain title.
+      title: (card) => card.getAttribute('data-sort-title') ?? card.getAttribute('data-title') ?? '',
       rating: (card) => card.getAttribute('data-rating') ?? '',
       release_date: (card) => card.getAttribute('data-release-date') ?? '',
       added_at: (card) => card.getAttribute('data-added-at') ?? '',
