@@ -1,0 +1,55 @@
+---
+// Floating "Top" button for long filtered result lists. Rendered by FilterPanel,
+// so every page with filters gets it; it appears once the filters have
+// scrolled away and brings the user back to them. Text is text-zinc-200, not
+// text-white: the light theme remaps zinc-900 to a light card background.
+import { m } from "../paraglide/messages.js";
+
+const { filterId } = Astro.props as { filterId: string };
+---
+<button
+  id={`${filterId}-top`}
+  type="button"
+  hidden
+  data-filter-top={filterId}
+  aria-label={m.filters_back_to_top_label()}
+  class="fixed right-4 z-40 rounded-full border border-zinc-600 bg-zinc-900 px-4 py-3 text-sm font-semibold text-zinc-200 shadow-lg hover:bg-zinc-800 cursor-pointer"
+  style="bottom: calc(5rem + env(safe-area-inset-bottom, 0px))"
+><span aria-hidden="true">↑</span> {m.filters_back_to_top()}</button>
+
+<script>
+  import { topButtonHidden, topButtonLeft, topScrollBehavior } from "../lib/filterTop";
+
+  document.querySelectorAll<HTMLButtonElement>("[data-filter-top]").forEach((up) => {
+    const panel = document.getElementById(up.dataset.filterTop!);
+    const controls = panel?.parentElement;
+    if (!panel || !controls) return;
+
+    const update = () => {
+      up.hidden = topButtonHidden(
+        panel.getBoundingClientRect().bottom,
+        document.querySelector("nav.sticky")?.getBoundingClientRect().bottom ?? 0,
+        panel.getClientRects().length > 0,
+      );
+      if (up.hidden) return;
+      // Measured after unhiding: a hidden button has no width.
+      up.style.left = `${topButtonLeft(controls.getBoundingClientRect().right, window.innerWidth, up.offsetWidth)}px`;
+      up.style.right = "auto";
+    };
+    window.addEventListener("scroll", update, { passive: true });
+    window.addEventListener("resize", update);
+    new ResizeObserver(update).observe(controls);
+    update();
+
+    up.addEventListener("click", () => {
+      // Land a little below the pinned nav rather than flush against it. The nav
+      // height itself is already reserved by `scroll-padding-top` on html.
+      controls.style.scrollMarginTop = "1rem";
+      controls.scrollIntoView({
+        behavior: topScrollBehavior(window.matchMedia("(prefers-reduced-motion: reduce)").matches),
+        block: "start",
+      });
+      panel.querySelector<HTMLButtonElement>('[data-role="trigger"]')?.focus({ preventScroll: true });
+    });
+  });
+</script>

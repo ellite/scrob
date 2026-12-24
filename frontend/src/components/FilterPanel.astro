@@ -25,6 +25,7 @@ interface Props {
 }
 
 import { m } from "../paraglide/messages.js";
+import FilterTopButton from "./FilterTopButton.astro";
 
 const { id, basePath, currentSort, sections, extraParams } = Astro.props;
 const activeCount = sections.reduce((sum, s) => sum + s.selected.length + (s.excluded?.length ?? 0), 0);
@@ -168,6 +169,7 @@ const activeCount = sections.reduce((sum, s) => sum + s.selected.length + (s.exc
     </div>
   </div>
 </div>
+<FilterTopButton filterId={id} />
 
 <script>
   import { m } from '../paraglide/messages.js';
