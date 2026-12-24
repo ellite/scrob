@@ -118,12 +118,12 @@ const sonarrUrl = `${origin}/api/proxy/sonarr-compat/${list?.id}`;
             {list.description && (
               <p id="list-desc" class="text-zinc-400 text-base leading-relaxed max-w-2xl">{list.description}</p>
             )}
-            <p class="text-xs font-bold text-zinc-400 uppercase tracking-widest mt-3">
+            <p id="list-item-count" class="text-xs font-bold text-zinc-400 uppercase tracking-widest mt-3">
               {m.list_item_count({ count: list.item_count })}
             </p>
           </div>
 
-          <div class="flex gap-2 shrink-0">
+          <div class="flex flex-wrap gap-2 shrink-0">
             {user && list.item_count > 0 && (
               <a
                 href={`/list/${list.id}/history`}
@@ -135,6 +135,17 @@ const sonarrUrl = `${origin}/api/proxy/sonarr-compat/${list?.id}`;
             )}
             {list.is_owner && (
               <>
+                <button
+                  id="list-select-toggle"
+                  type="button"
+                  aria-pressed="false"
+                  class="flex items-center gap-2 px-4 py-2.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 font-bold rounded-xl transition-all text-sm border border-zinc-700 cursor-pointer"
+                >
+                  <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" class="w-4 h-4">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75 11.25 15 15 9.75M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z" />
+                  </svg>
+                  <span id="list-select-toggle-label">{m.list_select()}</span>
+                </button>
                 {!list.is_watchlist && <button
                   id="edit-list-btn"
                   class="flex items-center gap-2 px-4 py-2.5 bg-zinc-800 hover:bg-zinc-700 text-zinc-300 font-bold rounded-xl transition-all text-sm border border-zinc-700 cursor-pointer"
@@ -483,7 +494,49 @@ const sonarrUrl = `${origin}/api/proxy/sonarr-compat/${list?.id}`;
       )}
     </div>
   )}
+
+  {list?.is_owner && (
+    <div
+      id="list-select-bar"
+      data-other-lists={JSON.stringify(otherLists.map((l) => ({ id: l.id, name: l.name, item_count: l.item_count })))}
+      class="hidden fixed left-1/2 -translate-x-1/2 bottom-20 md:bottom-6 z-40 items-center gap-2 flex-wrap justify-center w-max max-w-[95vw] bg-zinc-900 border border-zinc-700 rounded-2xl shadow-2xl px-4 py-3"
+    >
+      <span id="list-select-count" class="text-sm font-medium text-zinc-300 whitespace-nowrap" aria-live="polite"></span>
+      <button id="list-select-all" type="button" class="px-3 py-1.5 rounded-full text-sm font-medium bg-zinc-800 text-zinc-300 hover:text-zinc-100 cursor-pointer">{m.list_select_all()}</button>
+      <button id="list-select-copy" type="button" class="list-bulk-action px-3 py-1.5 rounded-full text-sm font-medium bg-zinc-800 text-zinc-300 hover:text-zinc-100 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer" disabled>{m.list_copy_to()}</button>
+      <button id="list-select-move" type="button" class="list-bulk-action px-3 py-1.5 rounded-full text-sm font-medium bg-zinc-800 text-zinc-300 hover:text-zinc-100 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer" disabled>{m.list_move_to()}</button>
+      <button id="list-select-remove" type="button" class="list-bulk-action px-3 py-1.5 rounded-full text-sm font-medium bg-red-600 text-white hover:bg-red-500 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer" disabled>{m.common_remove()}</button>
+      <button id="list-select-cancel" type="button" class="px-3 py-1.5 rounded-full text-sm font-medium bg-zinc-800 text-zinc-300 hover:text-zinc-100 cursor-pointer">{m.common_cancel()}</button>
+    </div>
+  )}
 </Base>
+
+<style is:global>
+  .list-select-mode #items-grid .remove-item-btn { display: none; }
+  .list-select-mode #items-grid > [data-item-id] { position: relative; cursor: pointer; }
+  .list-select-mode #items-grid > [data-item-id]::after {
+    content: "";
+    position: absolute;
+    top: 0.5rem;
+    right: 0.5rem;
+    z-index: 20;
+    width: 1.25rem;
+    height: 1.25rem;
+    border-radius: 9999px;
+    border: 2px solid rgb(113 113 122);
+    background: rgb(9 9 11 / 0.6);
+    pointer-events: none;
+  }
+  .list-select-mode #items-grid > [data-item-id].list-selected {
+    outline: 2px solid rgb(59 130 246);
+    outline-offset: 2px;
+    border-radius: 0.75rem;
+  }
+  .list-select-mode #items-grid > [data-item-id].list-selected::after {
+    border-color: rgb(59 130 246);
+    background: rgb(59 130 246) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='5 12 10 17 19 7'/%3E%3C/svg%3E") center / 80% no-repeat;
+  }
+</style>
 
 <script>
   import { m } from '../../paraglide/messages.js';
@@ -1085,4 +1138,226 @@ const sonarrUrl = `${origin}/api/proxy/sonarr-compat/${list?.id}`;
       } catch {}
     });
   });
+
+  // --- Select mode (owner only): remove / copy to / move to several items ---
+  // Selection is the .list-selected class on the grid's cards, so it survives
+  // sorting (cards are re-appended, not re-created) and cards added later
+  // need no binding: clicks are handled once on the document.
+  const selectBar = document.getElementById('list-select-bar');
+  if (selectBar) {
+    // The backend takes at most this many ids per request.
+    const BULK_CHUNK = 1000;
+    const otherLists: { id: number; name: string; item_count: number }[] = JSON.parse(selectBar.dataset.otherLists || '[]');
+    const toggleBtn = document.getElementById('list-select-toggle');
+    const toggleLabel = document.getElementById('list-select-toggle-label');
+    const countEl = document.getElementById('list-select-count');
+    const actionBtns = Array.from(selectBar.querySelectorAll<HTMLButtonElement>('.list-bulk-action'));
+    let selecting = false;
+    let busy = false;
+
+    const gridCards = () => Array.from(document.querySelectorAll<HTMLElement>('#items-grid > [data-item-id]'));
+    // Cards hidden by the type filter never count as selected, so an action
+    // can't touch items the user can't see.
+    const visibleCards = () => gridCards().filter((c) => c.style.display !== 'none');
+    const selectedCards = () => visibleCards().filter((c) => c.classList.contains('list-selected'));
+
+    const syncSelection = () => {
+      const n = selectedCards().length;
+      if (countEl) countEl.textContent = m.list_selected_count({ count: n });
+      actionBtns.forEach((b) => { b.disabled = busy || n === 0; });
+    };
+
+    const setSelecting = (on: boolean) => {
+      selecting = on;
+      if (!on) gridCards().forEach((c) => c.classList.remove('list-selected'));
+      document.documentElement.classList.toggle('list-select-mode', on);
+      selectBar.classList.toggle('hidden', !on);
+      selectBar.classList.toggle('flex', on);
+      toggleBtn?.setAttribute('aria-pressed', String(on));
+      if (toggleLabel) toggleLabel.textContent = on ? m.list_select_done() : m.list_select();
+      syncSelection();
+    };
+
+    toggleBtn?.addEventListener('click', () => setSelecting(!selecting));
+    document.getElementById('list-select-cancel')?.addEventListener('click', () => setSelecting(false));
+    document.getElementById('list-select-all')?.addEventListener('click', () => {
+      visibleCards().forEach((c) => c.classList.add('list-selected'));
+      syncSelection();
+    });
+    document.addEventListener('keydown', (e) => {
+      const confirmOpen = !document.getElementById('confirm-dialog')?.classList.contains('hidden');
+      if (e.key === 'Escape' && selecting && !document.getElementById('list-target-dialog') && !confirmOpen) {
+        setSelecting(false);
+      }
+    });
+
+    // Capture phase, so the card's own links and buttons (open, rate,
+    // watched...) never see a click while selecting.
+    document.addEventListener('click', (e) => {
+      if (!selecting) return;
+      const card = (e.target as Element).closest<HTMLElement>('#items-grid > [data-item-id]');
+      if (!card) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      card.classList.toggle('list-selected');
+      syncSelection();
+    }, true);
+    // A middle click is an auxclick and would still open the card's link.
+    document.addEventListener('auxclick', (e) => {
+      if (!selecting || e.button !== 1) return;
+      if (!(e.target as Element).closest('#items-grid > [data-item-id]')) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }, true);
+
+    // The type filter shows/hides cards; keep the count honest.
+    const gridEl = document.getElementById('items-grid');
+    if (gridEl) {
+      new MutationObserver(syncSelection).observe(gridEl, { attributes: true, attributeFilter: ['style'], subtree: true, childList: true });
+    }
+
+    let toastTimer: ReturnType<typeof setTimeout> | undefined;
+    const showToast = (msg: string, isError = false) => {
+      let el = document.getElementById('list-toast');
+      if (!el) {
+        el = document.createElement('div');
+        el.id = 'list-toast';
+        el.setAttribute('role', 'status');
+        document.body.appendChild(el);
+      }
+      el.textContent = msg;
+      // Top on phones, where the select bar wraps to two rows; above the bar on wider screens.
+      el.className = `fixed top-4 left-4 right-4 md:top-auto md:left-auto md:bottom-24 md:right-6 z-[60] md:max-w-sm px-4 py-3 rounded-xl text-sm font-semibold shadow-2xl ${isError ? 'bg-red-600 text-white' : 'bg-zinc-100 text-zinc-900'}`;
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el?.remove(), 5000);
+    };
+
+    // Resolves with the chosen list id, or null when cancelled.
+    const pickTargetList = (title: string): Promise<number | null> => new Promise((resolve) => {
+      if (otherLists.length === 0) {
+        showToast(m.list_no_other_lists(), true);
+        resolve(null);
+        return;
+      }
+      const wrap = document.createElement('div');
+      wrap.id = 'list-target-dialog';
+      wrap.className = 'fixed inset-0 z-[70] flex items-center justify-center p-4';
+      wrap.setAttribute('role', 'dialog');
+      wrap.setAttribute('aria-modal', 'true');
+      const rows = otherLists.map((l) =>
+        `<button type="button" data-target-id="${esc(l.id)}" class="w-full flex items-center justify-between gap-3 text-left px-4 py-3 rounded-xl bg-zinc-950 hover:bg-zinc-800 border border-zinc-800 text-zinc-100 text-sm font-medium transition cursor-pointer"><span class="truncate">${esc(l.name)}</span><span class="text-xs text-zinc-500 shrink-0">${esc(m.list_item_count({ count: l.item_count }))}</span></button>`
+      ).join('');
+      wrap.innerHTML = `
+        <div data-backdrop class="absolute inset-0 bg-black/70 backdrop-blur-sm"></div>
+        <div class="relative bg-zinc-900 border border-zinc-800 rounded-3xl p-6 w-full max-w-md shadow-2xl">
+          <h2 class="text-lg font-black text-zinc-100 mb-4">${esc(title)}</h2>
+          <div class="space-y-2 max-h-80 overflow-y-auto">${rows}</div>
+          <button type="button" data-cancel class="mt-4 w-full px-4 py-2.5 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-300 font-bold text-sm cursor-pointer">${esc(m.common_cancel())}</button>
+        </div>`;
+      const onKey = (e: KeyboardEvent) => {
+        if (e.key === 'Escape') { e.stopImmediatePropagation(); done(null); }
+      };
+      const done = (v: number | null) => {
+        document.removeEventListener('keydown', onKey, true);
+        wrap.remove();
+        resolve(v);
+      };
+      document.addEventListener('keydown', onKey, true);
+      wrap.addEventListener('click', (e) => {
+        const t = (e.target as Element).closest('[data-target-id]');
+        if (t) return done(Number(t.getAttribute('data-target-id')));
+        if ((e.target as Element).closest('[data-cancel], [data-backdrop]')) done(null);
+      });
+      document.body.appendChild(wrap);
+      wrap.querySelector<HTMLButtonElement>('[data-target-id]')?.focus();
+    });
+
+    const summarize = (action: string, r: Record<string, number>) => {
+      const parts: string[] = [];
+      if (r.added) parts.push(action === 'move' ? m.list_bulk_moved({ count: r.added }) : m.list_bulk_copied({ count: r.added }));
+      if (r.already_present) parts.push(m.list_bulk_already({ count: r.already_present }));
+      if (action === 'remove' && r.removed) parts.push(m.list_bulk_removed({ count: r.removed }));
+      if (r.skipped) parts.push(m.list_bulk_skipped({ count: r.skipped }));
+      return parts.length ? parts.join(', ') : m.list_bulk_nothing();
+    };
+
+    const errorText = (detail: unknown) => {
+      if (typeof detail === 'string') return detail;
+      // FastAPI validation errors are a list of {msg, ...}.
+      if (Array.isArray(detail) && typeof detail[0]?.msg === 'string') return detail[0].msg;
+      return m.common_something_went_wrong();
+    };
+
+    const runBulk = async (action: 'remove' | 'copy' | 'move', targetId: number | null) => {
+      const cards = selectedCards();
+      if (cards.length === 0 || busy) return;
+      busy = true;
+      syncSelection();
+      // Chunks go in order and their counts add up. A failing chunk stops
+      // the run, but the chunks before it are still shown as done.
+      const total = { added: 0, already_present: 0, removed: 0, skipped: 0 };
+      const doneCards: HTMLElement[] = [];
+      const removedIds = new Set<number>();
+      let failure: string | null = null;
+      for (let i = 0; i < cards.length; i += BULK_CHUNK) {
+        const chunk = cards.slice(i, i + BULK_CHUNK);
+        try {
+          const body: Record<string, unknown> = { action, item_ids: chunk.map((c) => Number(c.dataset.itemId)) };
+          if (targetId != null) body.target_list_id = targetId;
+          const res = await fetch(`/api/proxy/lists/${listId}/items/bulk`, {
+            method: 'POST',
+            headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+          });
+          if (!res.ok) {
+            let detail: unknown = null;
+            try { detail = (await res.json()).detail; } catch {}
+            throw new Error(errorText(detail));
+          }
+          const r = await res.json();
+          for (const k of Object.keys(total) as (keyof typeof total)[]) total[k] += r[k] || 0;
+          (r.removed_ids || []).forEach((id: number) => removedIds.add(Number(id)));
+          doneCards.push(...chunk);
+        } catch (err) {
+          failure = err instanceof Error ? err.message : m.common_something_went_wrong();
+          break;
+        }
+      }
+      // The picker's counts were rendered with the page.
+      const target = otherLists.find((l) => l.id === targetId);
+      if (target) target.item_count += total.added;
+      const removedCards = doneCards.filter((c) => removedIds.has(Number(c.dataset.itemId)));
+      if (removedCards.length > 0) {
+        removedCards.forEach((c) => c.remove());
+        const n = gridCards().length;
+        const countP = document.getElementById('list-item-count');
+        if (countP) countP.textContent = m.list_item_count({ count: n });
+        if (n === 0) document.getElementById('empty-state')?.classList.remove('hidden');
+      }
+      busy = false;
+      if (failure) {
+        doneCards.forEach((c) => c.classList.remove('list-selected'));
+        syncSelection();
+        showToast(doneCards.length > 0 ? m.list_bulk_failed_after({ done: summarize(action, total), error: failure }) : failure, true);
+      } else {
+        showToast(summarize(action, total));
+        setSelecting(false);
+      }
+    };
+
+    document.getElementById('list-select-remove')?.addEventListener('click', async () => {
+      const n = selectedCards().length;
+      if (n === 0) return;
+      const ok = await (window as any).showConfirm(m.list_bulk_remove_confirm_title({ count: n }), m.list_bulk_remove_confirm_body());
+      if (ok) runBulk('remove', null);
+    });
+    document.getElementById('list-select-copy')?.addEventListener('click', async () => {
+      const target = await pickTargetList(m.list_copy_to());
+      if (target != null) runBulk('copy', target);
+    });
+    document.getElementById('list-select-move')?.addEventListener('click', async () => {
+      const target = await pickTargetList(m.list_move_to());
+      if (target != null) runBulk('move', target);
+    });
+  }
 </script>
