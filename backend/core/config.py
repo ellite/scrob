@@ -57,6 +57,9 @@ class Settings(BaseSettings):
     # release version; falls back to "dev" for local/non-release builds.
     app_version: str = "dev"
 
+    # Back core/tmdb.py's response cache with the tmdb_cache table (survives restarts).
+    tmdb_cache_persist: bool = True
+
     # OIDC / SSO
     oidc_enabled: bool = False
     oidc_provider_name: str = "SSO"
