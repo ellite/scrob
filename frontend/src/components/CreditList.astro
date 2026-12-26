@@ -18,9 +18,9 @@ const countLabel = (n: number) => m.castcrew_people_count({ count: n, formatted:
 ---
 <div data-credit-list hidden class="space-y-4">
   <div class="flex flex-wrap items-center justify-between gap-3">
-    <label class="min-w-0 flex-1 text-sm text-zinc-300">
+    <label class="min-w-0 basis-full md:flex-1 text-sm text-zinc-300">
       <span class="sr-only">{m.castcrew_search_label()}</span>
-      <input type="search" data-credit-search placeholder={m.castcrew_search_placeholder()} class="w-full max-w-md rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-zinc-100 placeholder:text-zinc-400 focus-visible:outline-2 focus-visible:outline-blue-400" />
+      <input type="search" data-credit-search placeholder={m.castcrew_search_placeholder()} class="w-full md:max-w-md rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-zinc-100 placeholder:text-zinc-400 focus-visible:outline-2 focus-visible:outline-blue-400" />
     </label>
     <span data-credit-count aria-live="polite" class="text-sm tabular-nums text-zinc-400">{countLabel(people.length)}</span>
     <button type="button" data-credit-back class="rounded-full border border-zinc-600 px-4 py-2 text-sm font-semibold text-zinc-200 hover:bg-zinc-800 focus-visible:outline-2 focus-visible:outline-blue-400">{m.castcrew_back_to_cards()}</button>
