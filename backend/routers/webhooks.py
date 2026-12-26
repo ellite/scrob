@@ -3853,6 +3853,8 @@ async def _handle_kodi_webhook(request: Request, db: AsyncSession, user: User):
                 select(func.count()).select_from(WatchEvent).where(
                     WatchEvent.user_id == user.id,
                     WatchEvent.media_id == media.id,
+                    # A play that was only started is not watched yet.
+                    WatchEvent.completed == True,  # noqa: E712
                 )
             )
             if already.scalar_one() > 0:
@@ -3895,6 +3897,7 @@ async def kodi_library_history(
         .join(WatchEvent, WatchEvent.media_id == Media.id)
         .where(
             WatchEvent.user_id == user.id,
+            WatchEvent.completed == True,  # noqa: E712
             Media.media_type == MediaType.movie,
             Media.tmdb_id.isnot(None),
         )
@@ -3907,6 +3910,7 @@ async def kodi_library_history(
         .join(Show, Show.id == Media.show_id)
         .where(
             WatchEvent.user_id == user.id,
+            WatchEvent.completed == True,  # noqa: E712
             Media.media_type == MediaType.episode,
             Media.season_number.isnot(None),
             Media.episode_number.isnot(None),
