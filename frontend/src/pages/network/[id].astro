@@ -88,7 +88,7 @@ const title = header?.name ? m.network_page_title({ name: header.name }) : m.stu
     hasTmdbKey={hasTmdbKey}
   >
     {hasTmdbKey && (
-      <div slot="toolbar" class="flex items-center gap-3">
+      <div slot="toolbar" class="flex flex-wrap items-center gap-3">
         <SortButton
           id="network-category"
           current={category}

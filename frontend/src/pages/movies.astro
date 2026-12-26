@@ -112,7 +112,7 @@ const viewMode: "grid" | "list" = viewModes?.movies === "list" ? "list" : "grid"
     <h1 class="page-title">{m.explore_movies_title()}</h1>
 
     {hasTmdbKey && (
-      <div class="flex items-center gap-3">
+      <div class="flex flex-wrap items-center gap-3">
         {user && <ViewToggle page="movies" current={viewMode} viewModes={viewModes} />}
         <SortButton
           id="explore-movie-category"
