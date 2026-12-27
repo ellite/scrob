@@ -738,6 +738,29 @@
   "common_top_cast": "Reparto principal",
   "castcrew_cast": "Reparto",
   "castcrew_crew": "Equipo técnico",
+  "castcrew_show_full_crew": "Mostrar todo el equipo técnico",
+  "castcrew_back_to_cards": "Volver a las tarjetas",
+  "castcrew_search_label": "Buscar en el equipo técnico por nombre o función",
+  "castcrew_search_placeholder": "Buscar nombres o funciones",
+  "castcrew_list_label": "Lista completa del equipo técnico",
+  "castcrew_no_matches": "Ningún miembro del equipo técnico coincide con la búsqueda.",
+  "castcrew_people_count": [
+    {
+      "declarations": [
+        "input count",
+        "input formatted",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
+      "match": {
+        "countPlural=one": "{formatted} persona",
+        "countPlural=other": "{formatted} personas",
+        "countPlural=*": "{formatted} personas"
+      }
+    }
+  ],
   "heatmap_not_rated": "sin puntuar",
   "media_trailer": "Tráiler",
   "tmdb_collection_appearances": [
