@@ -19,5 +19,7 @@ class ScrobbleConnection(Base):
     sync_collection : Mapped[bool]          = mapped_column(Boolean, nullable=False, default=True,  server_default="true")
     sync_watched    : Mapped[bool]          = mapped_column(Boolean, nullable=False, default=True,  server_default="true")
     sync_playback   : Mapped[bool]          = mapped_column(Boolean, nullable=False, default=True,  server_default="true")
+    # Drop scrobbles of items with no TMDB/TVDB match (#551, #252).
+    ignore_unmatched: Mapped[bool]          = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     scrobble_percent: Mapped[int]           = mapped_column(Integer, nullable=False, default=90, server_default="90")
     created_at      : Mapped[datetime]      = mapped_column(DateTime, server_default=func.now(), nullable=False)

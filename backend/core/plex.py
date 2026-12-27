@@ -368,6 +368,24 @@ async def get_account_id(url: str, token: str, username: str) -> Optional[int]:
     return None
 
 
+def account_matches_username(account: Optional[Dict], username: Optional[str]) -> bool:
+    """True when a plex.tv account (as returned by get_account) is the user
+    a connection is scoped to via server_username. Plex identifies the same
+    person by username, display title or email depending on where you look,
+    so any of them counts."""
+    if not account or not username:
+        return False
+    wanted = username.strip().lower()
+    if not wanted:
+        return False
+    names = {
+        str(account.get(key) or "").strip().lower()
+        for key in ("username", "title", "email")
+    }
+    names.discard("")
+    return wanted in names
+
+
 METADATA_BASE = "https://metadata.provider.plex.tv"
 DISCOVER_BASE = "https://discover.provider.plex.tv"
 PLEX_TV_BASE  = "https://plex.tv"

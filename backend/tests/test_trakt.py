@@ -1620,3 +1620,118 @@ class GetOrCreatePersonMediaTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TraktSecretlessAuthTests(unittest.IsolatedAsyncioTestCase):
+    """#457: new Trakt apps have no client secret. The secret is only sent when
+    configured, and the secret-less device flow uses PKCE (S256)."""
+
+    async def _capture(self, call, response=None):
+        bodies: list[tuple[str, dict]] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            bodies.append((request.url.path, json.loads(request.content or b"{}")))
+            return httpx.Response(200, json=response or {})
+
+        transport = httpx.MockTransport(handler)
+        with patch.object(
+            trakt.httpx, "AsyncClient",
+            side_effect=lambda **kwargs: _REAL_ASYNC_CLIENT(transport=transport, **kwargs),
+        ):
+            await call()
+        return bodies
+
+    def test_pkce_challenge_matches_rfc_7636_example(self) -> None:
+        # RFC 7636 appendix B.
+        self.assertEqual(
+            trakt.pkce_challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"),
+            "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+        )
+
+    def test_verifier_length_is_within_pkce_bounds(self) -> None:
+        verifier = trakt.new_pkce_verifier()
+        self.assertTrue(43 <= len(verifier) <= 128)
+        self.assertRegex(verifier, r"^[A-Za-z0-9\-._~]+$")
+
+    async def test_secretless_device_flow_sends_pkce_and_no_secret(self) -> None:
+        verifier = trakt.new_pkce_verifier()
+        bodies = await self._capture(lambda: trakt.start_device_auth("cid", code_verifier=verifier))
+        bodies += await self._capture(lambda: trakt.poll_device_token("cid", None, "dev-code", code_verifier=verifier))
+        (start_path, start), (poll_path, poll) = bodies
+        self.assertEqual(start_path, "/oauth/device/code")
+        self.assertEqual(start["code_challenge"], trakt.pkce_challenge(verifier))
+        self.assertEqual(start["code_challenge_method"], "S256")
+        self.assertEqual(poll_path, "/oauth/device/token")
+        self.assertEqual(poll, {"code": "dev-code", "client_id": "cid", "code_verifier": verifier})
+
+    async def test_legacy_app_with_secret_is_unchanged(self) -> None:
+        bodies = await self._capture(lambda: trakt.start_device_auth("cid"))
+        bodies += await self._capture(lambda: trakt.poll_device_token("cid", "sec", "dev-code"))
+        self.assertEqual(bodies[0][1], {"client_id": "cid"})
+        self.assertEqual(bodies[1][1], {"code": "dev-code", "client_id": "cid", "client_secret": "sec"})
+
+    async def test_refresh_and_revoke_omit_a_missing_secret(self) -> None:
+        bodies = await self._capture(
+            lambda: trakt.refresh_access_token("cid", None, "rt"),
+            response={"access_token": "a", "refresh_token": "r2"},
+        )
+        bodies += await self._capture(lambda: trakt.revoke_token("cid", None, "at"))
+        self.assertNotIn("client_secret", bodies[0][1])
+        self.assertEqual(bodies[0][1]["refresh_token"], "rt")
+        self.assertEqual(bodies[1][1], {"token": "at", "client_id": "cid"})
+
+        bodies = await self._capture(
+            lambda: trakt.refresh_access_token("cid", "sec", "rt"),
+            response={"access_token": "a", "refresh_token": "r2"},
+        )
+        self.assertEqual(bodies[0][1]["client_secret"], "sec")
+
+    def test_client_id_alone_is_enough_to_connect(self) -> None:
+        trakt_router._require_trakt_config(SimpleNamespace(trakt_client_id="cid", trakt_client_secret=None))
+        with self.assertRaises(HTTPException):
+            trakt_router._require_trakt_config(SimpleNamespace(trakt_client_id=None, trakt_client_secret="sec"))
+
+
+class TraktAuthHostTests(unittest.IsolatedAsyncioTestCase):
+    """Trakt enforces auth.trakt.tv for login flows from 2027-02-01
+    (trakt/trakt-api discussion #1031); data calls stay on api.trakt.tv."""
+
+    async def _urls(self, call, response=None) -> list[str]:
+        urls: list[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            urls.append(str(request.url))
+            return httpx.Response(200, json=response or {})
+
+        transport = httpx.MockTransport(handler)
+        with patch.object(
+            trakt.httpx, "AsyncClient",
+            side_effect=lambda **kwargs: _REAL_ASYNC_CLIENT(transport=transport, **kwargs),
+        ):
+            await call()
+        return urls
+
+    async def test_sign_in_calls_use_auth_host(self) -> None:
+        tokens = {"access_token": "a", "refresh_token": "r2"}
+        self.assertEqual(
+            await self._urls(lambda: trakt.start_device_auth("cid")),
+            ["https://auth.trakt.tv/oauth/device/code"],
+        )
+        self.assertEqual(
+            await self._urls(lambda: trakt.poll_device_token("cid", None, "dev-code"), response=tokens),
+            ["https://auth.trakt.tv/oauth/device/token"],
+        )
+        self.assertEqual(
+            await self._urls(lambda: trakt.refresh_access_token("cid", None, "rt"), response=tokens),
+            ["https://auth.trakt.tv/oauth/token"],
+        )
+        self.assertEqual(
+            await self._urls(lambda: trakt.revoke_token("cid", None, "at")),
+            ["https://auth.trakt.tv/oauth/revoke"],
+        )
+
+    async def test_data_calls_stay_on_api_host(self) -> None:
+        self.assertEqual(
+            await self._urls(lambda: trakt.validate_token("cid", "at")),
+            ["https://api.trakt.tv/users/me"],
+        )

@@ -78,6 +78,7 @@ class UserSettings(Base):
     trakt_refresh_token      : Mapped[Optional[str]]      = mapped_column(String(2000))
     trakt_token_expires_at   : Mapped[Optional[int]]      = mapped_column(BigInteger)  # Unix timestamp
     trakt_device_code        : Mapped[Optional[str]]      = mapped_column(String(255))  # Temporary during device auth
+    trakt_code_verifier      : Mapped[Optional[str]]      = mapped_column(String(128))  # PKCE verifier, temporary during device auth (#457)
 
     # Trakt inbound sync flags (Trakt → Scrob)
     trakt_sync_watched       : Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
@@ -184,6 +185,11 @@ class UserSettings(Base):
     show_play_button : Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default="true")
     shuffle_next_up : Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     minimalist_next_up : Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    # Which rating badges show on posters and detail pages: "tmdb" (default) or
+    # an MDBList source - see core/external_ratings.SOURCES. rating_show_tmdb
+    # keeps the TMDB star next to the chosen source instead of replacing it.
+    rating_source      : Mapped[str]  = mapped_column(String(20), nullable=False, default="tmdb", server_default="tmdb")
+    rating_show_tmdb   : Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     next_up_by_recent_watch : Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     next_up_hidden_shows : Mapped[Optional[list[int]]] = mapped_column(JSONB, server_default="'[]'")
     # Dropped is stronger than hidden - unlike next_up_hidden_shows, dropped
@@ -197,6 +203,19 @@ class UserSettings(Base):
     # Collapse consecutive same-show episodes within a date on the History
     # page into one row instead of listing each individually (#391).
     condense_history_by_show : Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    # Watched button on an unwatched movie/episode logs a "Just now" play
+    # straight away instead of opening the watch history popup (#568).
+    one_click_watched : Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    # Homepage section order and visibility, [{"key": ..., "visible": ...}]
+    # (#114). Null means the default layout; the frontend fills in any
+    # section added later (frontend/src/lib/homeSections.ts).
+    home_sections : Mapped[Optional[list]] = mapped_column(JSONB, nullable=True)
+    # Grid or list layout per page, e.g. {"next_up": "list"} (#499, #120).
+    # A page missing from the dict uses the grid.
+    view_modes : Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
+    # What to blur on things you haven't watched, e.g. {"overviews": true}
+    # (#150). Null or all-false means spoiler protection is off.
+    spoiler_protection : Mapped[Optional[dict]] = mapped_column(JSONB, nullable=True)
     # Web UI language (e.g. "fr"). Null means the default, English.
     # Distinct from profile.metadata_language, which only
     # localizes TMDB/TVDB titles and overviews. The frontend mirrors it into

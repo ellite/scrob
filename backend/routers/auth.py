@@ -36,9 +36,10 @@ from core.email import send_activation_email, send_email_change_email, send_pass
 from core.url_validator import validate_service_url
 from core.limiter import limiter
 from core.backup import restore_backup
+from core.setup_token import verify_setup_token, discard_setup_token
 from core.nuvio import NuvioAPIError, parse_profile_id
 import schemas
-from dependencies import get_current_user, oauth2_scheme, DEVICE_TOKEN_TYPE
+from dependencies import get_current_user, oauth2_scheme, DEVICE_TOKEN_SCOPES, DEVICE_TOKEN_TYPE
 from sqlalchemy.orm import selectinload
 from fastapi import File, UploadFile
 from core.timeutil import utcnow
@@ -105,8 +106,10 @@ async def _registration_allowed(db: AsyncSession) -> bool:
 @router.get("/registration-status")
 async def registration_status(db: AsyncSession = Depends(get_db)):
     allowed = await _registration_allowed(db)
+    has_users = (await db.execute(select(func.count()).select_from(User))).scalar_one() > 0
     return {
         "enabled": allowed,
+        "setup_token_required": not has_users,
         "smtp_configured": bool(app_settings.smtp_address),
     }
 
@@ -201,6 +204,14 @@ async def register(request: Request, user_in: schemas.UserCreate, db: AsyncSessi
     count_result = await db.execute(select(func.count()).select_from(User))
     is_first_user = count_result.scalar_one() == 0
 
+    # The first account becomes admin, so claiming an empty instance needs
+    # the setup token from the server log or SETUP_TOKEN (#81).
+    if is_first_user and not verify_setup_token(user_in.setup_token):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="A valid setup token is required to create the first account. Find it in the server log.",
+        )
+
     email_confirmed = not app_settings.require_email_validation
     new_user = User(
         email=user_in.email,
@@ -233,6 +244,8 @@ async def register(request: Request, user_in: schemas.UserCreate, db: AsyncSessi
         await db.commit()
         await db.refresh(new_user, attribute_names=["profile"])
 
+    if is_first_user:
+        discard_setup_token()
     return new_user
 
 def _session_claims(remember: bool) -> Optional[dict]:
@@ -369,11 +382,20 @@ async def has_users(db: AsyncSession = Depends(get_db)):
 @router.post("/bootstrap-restore")
 async def bootstrap_restore(
     file: UploadFile = File(...),
+    setup_token: Optional[str] = Form(None),
     db: AsyncSession = Depends(get_db),
 ):
     count_result = await db.execute(select(func.count()).select_from(User))
     if count_result.scalar_one() > 0:
         raise HTTPException(status_code=403, detail="Bootstrap restore is only available when no users exist.")
+
+    # A restored backup brings its own admin accounts, so it needs the same
+    # setup token as claiming the instance by registering (#81).
+    if not verify_setup_token(setup_token):
+        raise HTTPException(
+            status_code=403,
+            detail="A valid setup token is required to restore a backup. Find it in the server log.",
+        )
 
     if not (file.filename or "").endswith(".bak"):
         raise HTTPException(status_code=400, detail="Only .bak backup files are accepted.")
@@ -389,6 +411,7 @@ async def bootstrap_restore(
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
+    discard_setup_token()
     return {"status": "restored"}
 
 
@@ -708,6 +731,7 @@ async def create_connection(
         sync_watched=body.sync_watched,
         sync_ratings=body.sync_ratings if not cloud_media_provider else False,
         sync_playback=body.sync_playback,
+        ignore_unmatched=body.ignore_unmatched,
         push_watched=body.push_watched,
         push_collection=body.push_collection if cloud_media_provider else False,
         # Plex takes resume points too (core/plex_progress.py).
@@ -885,6 +909,7 @@ async def create_scrobble_connection(
         sync_collection=body.sync_collection,
         sync_watched=body.sync_watched,
         sync_playback=body.sync_playback,
+        ignore_unmatched=body.ignore_unmatched,
     )
     db.add(conn)
     await db.commit()
@@ -1568,7 +1593,9 @@ async def get_connection_status(
     rdr_status, snr_status, trakt_status, simkl_status, wetrakr_status, mdblist_status, *ms_statuses = await asyncio.gather(
         check_radarr(), check_sonarr(), check_trakt(), check_simkl(), check_wetrakr(), check_mdblist(), *media_server_tasks
     )
-    if any(conn.type in ("nuvio", "stremio") for conn in media_server_conns):
+    # Nuvio and Arvio rotate a single-use refresh token during the check;
+    # Stremio updates the account id/name. Persist all of them.
+    if any(conn.type in ("nuvio", "arvio", "stremio") for conn in media_server_conns):
         await db.commit()
 
     return {"radarr": rdr_status, "sonarr": snr_status, "trakt": trakt_status, "simkl": simkl_status, "wetrakr": wetrakr_status, "mdblist": mdblist_status, "connections": ms_statuses}
@@ -1749,11 +1776,12 @@ async def verify_2fa_login(
 # --- OAuth 2.0 Device Authorization Grant (RFC 8628), #331 -------------------
 #
 # Lets third-party clients (e.g. the Umbrella Kodi add-on) obtain a
-# write-scoped access token without ever handling the user's password: the
+# read- or write-scoped access token without ever handling the user's password: the
 # client shows a short code, the user approves it from any logged-in browser
 # (so 2FA works untouched), and each grant is independently revocable from
 # Connected Apps. The resulting token is scope-limited - dependencies.py
-# rejects it on every account/security endpoint (see DEVICE_TOKEN_TYPE).
+# rejects it on every account/security endpoint (see DEVICE_TOKEN_TYPE), and
+# a "read" token additionally on every non-GET/HEAD/OPTIONS request.
 #
 # All timestamps here are naive UTC (utcnow), matching the
 # oauth_device_grants columns, so comparisons never mix aware/naive.
@@ -1762,7 +1790,7 @@ DEVICE_CODE_TTL = timedelta(minutes=15)
 DEVICE_ACCESS_TOKEN_TTL = timedelta(hours=24)
 DEVICE_POLL_INTERVAL = 5
 DEVICE_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:device_code"
-SUPPORTED_DEVICE_SCOPES = {"write"}
+SUPPORTED_DEVICE_SCOPES = set(DEVICE_TOKEN_SCOPES)
 # Crockford-ish alphabet: no 0/O/1/I/L to keep the code unambiguous on a TV.
 _USER_CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 

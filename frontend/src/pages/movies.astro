@@ -2,6 +2,8 @@
 import Base from "../layouts/Base.astro";
 import MediaCard from "../components/MediaCard.astro";
 import Pagination from "../components/Pagination.astro";
+import MediaListRow from "../components/MediaListRow.astro";
+import ViewToggle from "../components/ViewToggle.astro";
 import FilterPanel from "../components/FilterPanel.astro";
 import SortButton from "../components/SortButton.astro";
 import { api, type MediaItem } from "../lib/api";
@@ -22,16 +24,20 @@ const arr = Astro.url.searchParams.getAll("arr");
 const langs = Astro.url.searchParams.getAll("lang");
 const excludedLangs = Astro.url.searchParams.getAll("exclude_lang");
 const inList = Astro.url.searchParams.getAll("in_list");
+const dropped = Astro.url.searchParams.getAll("dropped");
 const myRating = parseMyRating(Astro.url);
 const page = Number(Astro.url.searchParams.get("page") ?? 1);
 const { token, user } = Astro.locals;
 Astro.response.headers.set("Cache-Control", "no-store");
 
 let hasTmdbKey = false;
+// #120: grid (default) or list, remembered per page in view_modes.
+let viewModes: Record<string, string> | null = null;
 let hasRadarr = false;
 if (token) {
   const settings = await api.auth.getSettings(token);
   hasTmdbKey = !!settings?.has_effective_tmdb_key;
+  viewModes = settings?.view_modes ?? null;
   hasRadarr = !!settings?.has_effective_radarr;
 } else {
   // Anonymous visitor - only reachable at all when the admin enabled
@@ -57,6 +63,7 @@ if (hasTmdbKey) {
       ...(langs.length ? { original_language: langs.join("|") } : {}),
       ...(excludedLangs.length ? { exclude_language: excludedLangs } : {}),
       ...(inList.length ? { in_list: inList } : {}),
+      ...(token && dropped.length ? { dropped } : {}),
       ...(myRating.length ? { my_rating: myRating } : {}),
     }, token);
   } catch (e) {
@@ -88,8 +95,10 @@ if (hasRadarr) arr.forEach((v) => baseParams.append("arr", v));
 langs.forEach((l) => baseParams.append("lang", l));
 excludedLangs.forEach((l) => baseParams.append("exclude_lang", l));
 inList.forEach((v) => baseParams.append("in_list", v));
+dropped.forEach((v) => baseParams.append("dropped", v));
 myRating.forEach((rating) => baseParams.append("my_rating", String(rating)));
 const baseUrl = `/movies?${baseParams.toString()}`;
+const viewMode: "grid" | "list" = viewModes?.movies === "list" ? "list" : "grid";
 ---
 
 <Base title={m.explore_movies_title()}>
@@ -104,6 +113,7 @@ const baseUrl = `/movies?${baseParams.toString()}`;
 
     {hasTmdbKey && (
       <div class="flex items-center gap-3">
+        {user && <ViewToggle page="movies" current={viewMode} viewModes={viewModes} />}
         <SortButton
           id="explore-movie-category"
           current={category}
@@ -131,6 +141,7 @@ const baseUrl = `/movies?${baseParams.toString()}`;
               { key: "collection", label: m.filter_collection(), options: [{ value: "in", label: m.filter_in_my_collection() }, { value: "out", label: m.filter_not_in_my_collection() }], selected: collection },
               { key: "watch", label: m.filter_watched(), options: [{ value: "watched", label: m.filter_watched_option() }, { value: "unwatched", label: m.filter_unwatched_option() }], selected: watch },
               { key: "my_rating", label: m.filter_my_rating(), options: MY_RATING_OPTIONS, selected: myRating.map(String) },
+              { key: "dropped", label: m.filter_dropped(), multi: false, options: [{ value: "out", label: m.filter_not_dropped_option() }, { value: "in", label: m.filter_dropped_option() }], selected: dropped },
             ] : []),
             ...(hasRadarr ? [{ key: "arr", label: "Radarr", options: [{ value: "added", label: m.filter_in_radarr() }, { value: "notadded", label: m.filter_not_in_radarr() }], selected: arr }] : []),
             { key: "lang", label: m.filter_language(), options: LANGUAGES, selected: langs, excluded: excludedLangs, tristate: true },
@@ -152,9 +163,15 @@ const baseUrl = `/movies?${baseParams.toString()}`;
     </div>
   ) : (
     <>
-      <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-6">
-        {data.results.map(item => <MediaCard item={item} />)}
-      </div>
+      {viewMode === "list" ? (
+        <div class="flex flex-col gap-3">
+          {data.results.map(item => <MediaListRow item={item} />)}
+        </div>
+      ) : (
+        <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-6">
+          {data.results.map(item => <MediaCard item={item} />)}
+        </div>
+      )}
 
       <Pagination
         currentPage={data.page}

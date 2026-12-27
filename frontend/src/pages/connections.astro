@@ -212,6 +212,18 @@ const sonarrConfigured   = !!(settings.sonarr_url && settings.sonarr_token);
                             <span class="text-sm text-zinc-300 group-hover:text-zinc-100 transition-colors">{label}</span>
                           </label>
                         ))}
+                        {(conn.type === "jellyfin" || conn.type === "emby" || conn.type === "plex") && (
+                          <p class="text-xs text-zinc-500">{m.conn_sync_watched_hint()}</p>
+                        )}
+                        {(conn.type === "jellyfin" || conn.type === "emby" || conn.type === "plex") && (
+                          <label class="flex items-start gap-3 cursor-pointer group">
+                            <input type="checkbox" class="conn-pref-checkbox w-4 h-4 mt-0.5 rounded cursor-pointer" data-conn-id={conn.id} data-pref="ignore_unmatched" checked={!!conn.ignore_unmatched} />
+                            <span class="text-sm text-zinc-300 group-hover:text-zinc-100 transition-colors">
+                              {m.conn_ignore_unmatched()}
+                              <span class="block text-xs text-zinc-500">{m.conn_ignore_unmatched_hint()}</span>
+                            </span>
+                          </label>
+                        )}
                         <div class="flex items-center gap-3">
                           <button type="button" data-action="sync_connection" data-conn-id={conn.id} data-conn-type={conn.type} data-conn-name={conn.name}
                             disabled={!hasTmdbKey}
@@ -267,7 +279,7 @@ const sonarrConfigured   = !!(settings.sonarr_url && settings.sonarr_token);
                             ))}
                           </select>
                         </div>
-                        {conn.type !== "arvio" && conn.type !== "nuvio" && conn.type !== "stremio" && (
+                        {conn.type !== "arvio" && (
                           <div class="flex items-center justify-between gap-4">
                             <label class="text-sm text-zinc-300">{m.conn_push_interval()}</label>
                             <select class="conn-auto-push bg-zinc-800 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-zinc-100 focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all cursor-pointer" data-conn-id={conn.id}>
@@ -583,6 +595,7 @@ const sonarrConfigured   = !!(settings.sonarr_url && settings.sonarr_token);
                           { key: "sync_collection", label: m.conn_add_to_collection() },
                           { key: "sync_watched",    label: m.conn_watch_history() },
                           { key: "sync_playback",   label: m.section_continue_watching() },
+                          { key: "ignore_unmatched", label: m.conn_ignore_unmatched() },
                         ].map(({ key, label }) => (
                           <label class="flex items-center gap-3 cursor-pointer group">
                             <input type="checkbox" class="scrobble-pref-checkbox w-4 h-4 rounded cursor-pointer" data-conn-id={conn.id} data-pref={key} checked={!!conn[key as keyof typeof conn]} />
@@ -684,7 +697,6 @@ const sonarrConfigured   = !!(settings.sonarr_url && settings.sonarr_token);
                 <div class="grid md:grid-cols-2 gap-8 px-6 py-6">
                   <!-- Left: Auth / Info -->
                   <div class="space-y-4">
-                    <p class="text-xs font-semibold uppercase tracking-wide text-amber-400">{m.conn_requires_trakt_vip()}</p>
                     <div class="space-y-2">
                       <label for="trakt_client_id" class="block text-sm font-medium text-zinc-400">{m.conn_client_id()}</label>
                       <input
@@ -697,7 +709,7 @@ const sonarrConfigured   = !!(settings.sonarr_url && settings.sonarr_token);
                       />
                     </div>
                     <div class="space-y-2">
-                      <label for="trakt_client_secret" class="block text-sm font-medium text-zinc-400">{m.conn_client_secret()}</label>
+                      <label for="trakt_client_secret" class="block text-sm font-medium text-zinc-400">{m.conn_client_secret_optional()}</label>
                       <div class="relative group/field">
                         <input
                           type="password"
@@ -713,6 +725,7 @@ const sonarrConfigured   = !!(settings.sonarr_url && settings.sonarr_token);
                         </button>
                       </div>
                       <p class="text-xs text-zinc-500" set:html={m.conn_trakt_app_help({ site: '<span class="text-zinc-400">trakt.tv/oauth/applications</span>' })} />
+                      <p class="text-xs text-zinc-500">{m.conn_trakt_secret_hint()}</p>
                     </div>
                     <div id="trakt-auth-panel" class="hidden space-y-3 bg-zinc-900/50 border border-zinc-700 rounded-xl p-4">
                       <p class="text-sm text-zinc-400" set:html={m.conn_go_to_enter_code({ url: '<a id="trakt-verify-url" href="https://trakt.tv/activate" target="_blank" rel="noopener noreferrer" class="font-semibold text-teal-400 hover:text-teal-300 underline break-all"></a>' })} />
@@ -4072,11 +4085,12 @@ const sonarrConfigured   = !!(settings.sonarr_url && settings.sonarr_token);
             const clientSecretInput = document.getElementById('trakt_client_secret') as HTMLInputElement | null;
             const clientId = clientIdInput?.value.trim() || '';
             const clientSecret = clientSecretInput?.value.trim() || '';
-            if (clientId && clientSecret) {
+            // The secret is optional: new Trakt apps don't have one (#457).
+            if (clientId) {
               const saveRes = await fetch('/api/proxy/auth/settings', {
                 method: 'PATCH',
                 headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
-                body: JSON.stringify({ trakt_client_id: clientId, trakt_client_secret: clientSecret }),
+                body: JSON.stringify({ trakt_client_id: clientId, trakt_client_secret: clientSecret || null }),
               });
               if (!saveRes.ok) {
                 const err = await saveRes.json();
@@ -4955,6 +4969,7 @@ const sonarrConfigured   = !!(settings.sonarr_url && settings.sonarr_token);
       const isArvio = type === 'arvio';
       const isStremio = type === 'stremio';
       const isCloud = isNuvio || isStremio || isArvio;
+      document.getElementById('new-auto-push')?.closest('.flex')?.classList.toggle('hidden', isArvio);
       userIdRow?.classList.toggle('hidden', isPlex || isCloud);
       usernameRow?.classList.toggle('hidden', !isPlex);
       nuvioEmailRow?.classList.toggle('hidden', !(isNuvio || isArvio));

@@ -11,6 +11,8 @@ interface Props {
   tvdbId?: number | null;
   seasonNumber?: number;
   episodeNumber?: number;
+  // #150: blur the comment list until revealed (unwatched episode).
+  spoiler?: boolean;
 }
 
 const { mediaType, tvdbId, seasonNumber, episodeNumber } = Astro.props;
@@ -97,7 +99,7 @@ if (!commentsDisabled) {
       </div>
     )}
 
-    <div id="comments-list" class="space-y-8">
+    <div id="comments-list" class="space-y-8" data-spoiler={Astro.props.spoiler ? "comments" : undefined}>
       {comments.length === 0 ? (
         <p id="no-comments" class="text-zinc-500 italic py-10 text-center font-medium">{m.comments_empty()}</p>
       ) : (

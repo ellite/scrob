@@ -18,11 +18,18 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from core import simkl as simkl_client
+from core.episode_order import to_simkl_positions
 from core.enrichment import enrich_media, is_unmapped_tvdb_episode, create_media_safely
 from core.identity import coerce_id
 from core.native_watchlist import sync_service_watchlist, watchlist_lock
 from core.watchlist_reconcile import media_key
 from core.rewatch import record_rewatch_progress
+from core.timeutil import utcnow
+from core.watch_dedup import (
+    get_dedup_window_minutes,
+    load_existing_watch_times,
+    is_duplicate_watch_time,
+)
 from db import get_db, engine
 from dependencies import get_current_user
 from models.base import CollectionSource, MediaType
@@ -420,14 +427,19 @@ async def run_simkl_sync(user_id: int, job_id: int) -> None:
             print("  Fetching all items from Simkl…")
             all_items = await simkl_client.get_all_items(client_id, access_token)
             raw_movies = all_items.get("movies", []) or []
-            raw_shows  = all_items.get("shows",  []) or []
+            raw_shows = [*(all_items.get("shows") or []), *(all_items.get("anime") or [])]
 
             await db.execute(update(SyncJob).where(SyncJob.id == job_id).values(total_items=len(raw_movies) + len(raw_shows)))
             await db.commit()
 
             # ── Pre-load existing watch events ────────────────────────────────
-            we_res = await db.execute(select(WatchEvent.media_id).where(WatchEvent.user_id == user_id))
-            existing_watched: set[int] = {row[0] for row in we_res}
+            existing_times = await load_existing_watch_times(db, user_id)
+            window_minutes = await get_dedup_window_minutes(db, user_id)
+
+            def _is_duplicate_play(media_id: int, watched_at: datetime | None) -> bool:
+                if watched_at is None:
+                    return bool(existing_times.get(media_id))
+                return is_duplicate_watch_time(existing_times, media_id, watched_at, window_minutes)
 
             # ── Movies ────────────────────────────────────────────────────────
             if settings.simkl_sync_watched:
@@ -447,8 +459,8 @@ async def run_simkl_sync(user_id: int, job_id: int) -> None:
                             if not media:
                                 stats["errors"] += 1
                                 continue
-                            if media.id not in existing_watched:
-                                watched_at = _parse_watched_at(item.get("last_watched_at"))
+                            watched_at = _parse_watched_at(item.get("last_watched_at") or item.get("watched_at"))
+                            if not _is_duplicate_play(media.id, watched_at):
                                 db.add(WatchEvent(
                                     user_id=user_id,
                                     source="simkl",
@@ -461,7 +473,7 @@ async def run_simkl_sync(user_id: int, job_id: int) -> None:
                                     completed=True,
                                     play_count=1,
                                 ))
-                                existing_watched.add(media.id)
+                                existing_times.setdefault(media.id, []).append(watched_at or utcnow())
                                 _new_watched.add(media.id)
                                 stats["movies"] += 1
                             else:
@@ -476,7 +488,7 @@ async def run_simkl_sync(user_id: int, job_id: int) -> None:
             if settings.simkl_sync_watched:
                 print(f"  Processing {len(raw_shows)} shows from Simkl…")
                 for show_entry in raw_shows:
-                    show_data  = show_entry.get("show", {})
+                    show_data = show_entry.get("show") or show_entry.get("anime") or {}
                     show_tmdb_id = show_data.get("ids", {}).get("tmdb")
                     if not show_tmdb_id:
                         stats["skipped"] += 1
@@ -513,8 +525,8 @@ async def run_simkl_sync(user_id: int, job_id: int) -> None:
                                         if not media:
                                             stats["errors"] += 1
                                             continue
-                                        if media.id not in existing_watched:
-                                            watched_at = _parse_watched_at(ep_entry.get("watched_at"))
+                                        watched_at = _parse_watched_at(ep_entry.get("watched_at") or ep_entry.get("last_watched_at"))
+                                        if not _is_duplicate_play(media.id, watched_at):
                                             event = WatchEvent(
                                                 user_id=user_id,
                                                 source="simkl",
@@ -527,7 +539,7 @@ async def run_simkl_sync(user_id: int, job_id: int) -> None:
                                             db.add(event)
                                             await db.flush()
                                             await record_rewatch_progress(db, user_id, media.id, event.id)
-                                            existing_watched.add(media.id)
+                                            existing_times.setdefault(media.id, []).append(watched_at or utcnow())
                                             _new_watched.add(media.id)
                                             stats["episodes"] += 1
                                         else:
@@ -845,6 +857,15 @@ async def _run_simkl_push(user_id: int, job_id: int) -> None:
                 # the least-recently-watched items rather than an arbitrary slice.
                 movie_candidates.sort(key=lambda item: item[1])
                 episode_candidates.sort(key=lambda item: item[3])
+                # Simkl indexes episodes by TVDB's layout, so send the TVDB
+                # coordinates Scrob has mapped (#453). Order is preserved.
+                simkl_positions = await to_simkl_positions(
+                    db, [(show_id, season, episode) for show_id, season, episode, _ in episode_candidates]
+                )
+                episode_candidates = [
+                    (show_id, season, episode, watched_at)
+                    for (show_id, season, episode), (_, _, _, watched_at) in zip(simkl_positions, episode_candidates)
+                ]
 
             movie_rating_candidates: list[tuple[int, float]] = []
             show_rating_candidates: list[tuple[int, float]] = []
