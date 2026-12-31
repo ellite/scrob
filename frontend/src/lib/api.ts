@@ -577,6 +577,8 @@ export interface UserSettings {
   duplicate_watch_window_minutes: number | null;
   condense_history_by_show: boolean;
   one_click_watched?: boolean;
+  auto_next_episode_on_watched?: boolean;
+  refresh_next_up_on_watched?: boolean;
   home_sections?: { key: string; visible: boolean }[] | null;
   view_modes?: Partial<Record<"next_up" | "movies" | "shows", "grid" | "list">> | null;
   spoiler_protection?: Partial<Record<"titles" | "overviews" | "images" | "ratings" | "runtime" | "comments", boolean>> | null;

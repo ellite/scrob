@@ -2027,6 +2027,23 @@ import { spoilerClasses } from "../lib/spoilers";
       _watchHistoryAirDate = airDate;
     }
 
+    // A movie/episode play was just logged from the Watched button (one-click
+    // or the watch history popup). Pages listen for this to follow up: episode
+    // pages can move on to the next episode, Home and Next Up can refresh.
+    function notifyMarkedWatched(): void {
+      if (_watchHistoryMediaType !== 'movie' && _watchHistoryMediaType !== 'episode') return;
+      document.dispatchEvent(new CustomEvent('scrob:marked-watched', {
+        detail: {
+          mediaType: _watchHistoryMediaType,
+          tmdbId: _watchHistoryTmdbId,
+          mediaId: _watchHistoryMediaId,
+          showTmdbId: _watchHistoryShowTmdbId,
+          seasonNumber: _watchHistorySeasonNumber,
+          episodeNumber: _watchHistoryEpisodeNumber,
+        },
+      }));
+    }
+
     // #568: with One-click watched on, an unwatched movie/episode is logged
     // "just now" without the popup. Anything that needs a choice (a likely
     // duplicate, an error) falls back to the popup so nothing is lost.
@@ -2038,6 +2055,7 @@ import { spoilerClasses } from "../lib/spoilers";
         await apiFetch('/history', 'POST', buildWatchBody(toUTC(new Date())));
         await loadWatchHistoryEvents();
         syncSeasonWatchPctFromDOM(showTmdbId, seasonNumber);
+        notifyMarkedWatched();
       } catch {
         await openWatchHistoryModal(btn, tmdbId, mediaType, showTmdbId, seasonNumber, episodeNumber, showTvdbId, mediaId, airDate);
       } finally {
@@ -2382,6 +2400,7 @@ import { spoilerClasses } from "../lib/spoilers";
           _watchHistoryDateMode = 'now';
           setDateModeButtons('now');
           input.classList.add('hidden');
+          notifyMarkedWatched();
         };
 
         try {

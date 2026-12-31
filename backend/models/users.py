@@ -206,6 +206,11 @@ class UserSettings(Base):
     # Watched button on an unwatched movie/episode logs a "Just now" play
     # straight away instead of opening the watch history popup (#568).
     one_click_watched : Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    # After marking an episode watched from its own page, go to the next
+    # episode's page.
+    auto_next_episode_on_watched : Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
+    # After marking an episode watched on Home, re-render the Next Up section.
+    refresh_next_up_on_watched : Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     # Homepage section order and visibility, [{"key": ..., "visible": ...}]
     # (#114). Null means the default layout; the frontend fills in any
     # section added later (frontend/src/lib/homeSections.ts).

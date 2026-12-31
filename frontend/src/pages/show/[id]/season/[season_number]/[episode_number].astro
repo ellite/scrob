@@ -13,6 +13,7 @@ import VideoPlayer from "../../../../../components/VideoPlayer.astro";
 import ManualScrobble from "../../../../../components/ManualScrobble.astro";
 import { api, type EpisodeDetail } from "../../../../../lib/api";
 import { spoiler } from "../../../../../lib/spoilers";
+import { nextEpisodeHref } from "../../../../../lib/nextEpisode";
 
 export const prerender = false;
 
@@ -43,6 +44,20 @@ const rating = episode?.tmdb_rating ? formatRating(episode.tmdb_rating) : null;
 const thumbnail = episode?.still_path || show?.poster_path || null;
 // #150: spoiler-prone parts are marked until the episode is watched.
 const seen = !!episode?.watched;
+// Opt-in: after this episode is marked watched, go to the next one. Rolling
+// into the next season only under the aired order, where the URL's season
+// numbers match the show's season list.
+const autoNextEpisode = (Astro.locals.settings as any)?.auto_next_episode_on_watched === true;
+const airedOrder = !episode?.episode_order || episode.episode_order === "tmdb" || episode.episode_order === "tmdb:aired";
+const autoNextHref = autoNextEpisode && episode
+  ? nextEpisodeHref(
+      `/show/${id}`,
+      Number(season_number),
+      Number(episode_number),
+      (episode.episodes ?? []).map((e) => e.episode_number),
+      airedOrder ? show?.seasons_meta : null,
+    )
+  : null;
 ---
 
 <Base title={episode ? m.page_title_pair({ parent: show?.title ?? "", child: episode.title }) : m.episode_details_title()}>
@@ -205,6 +220,16 @@ const seen = !!episode?.watched;
 
             {user && <WatchStats plays={episode.play_count} watchTimeMinutes={episode.watch_time_minutes} lastWatchedAt={episode.last_watched_at} timeZone={getViewerTimeZone(Astro.cookies)} />}
 
+            {user && autoNextHref && (
+              <div
+                id="auto-next-episode"
+                hidden
+                data-href={autoNextHref}
+                data-tmdb-id={episode.tmdb_id != null ? String(episode.tmdb_id) : ""}
+                data-media-id={episode.id != null ? String(episode.id) : ""}
+              ></div>
+            )}
+
             {user && (
               <ManualScrobble
                 tmdbId={episode.tmdb_id}
@@ -326,6 +351,11 @@ const seen = !!episode?.watched;
     </button>
   </div>
 )}
+
+<script>
+  import { followNextEpisodeOnWatched } from '../../../../../lib/autoNextEpisode';
+  followNextEpisodeOnWatched();
+</script>
 
 <script>
   const zoomBtn = document.getElementById('poster-zoom-btn');
