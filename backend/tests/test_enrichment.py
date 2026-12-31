@@ -293,7 +293,6 @@ class ApplyMediaChangeSafelyTests(unittest.IsolatedAsyncioTestCase):
                            show_id=292, season_number=18, episode_number=4, title=stub_title)
         loser = object()
         session.get = AsyncMock(return_value=loser)
-        session.scalar = AsyncMock(return_value=4242)  # the show's tmdb_id
 
         def mutate():
             media.tmdb_id = 8019907
@@ -302,15 +301,13 @@ class ApplyMediaChangeSafelyTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_tmdb_renumbered_episode_merges_stub_and_moves_existing_row(self) -> None:
         session, existing, media, loser, mutate = self._renumber_case()
-        with patch("core.episode_order._merge_episode_media", AsyncMock()) as merge:
+        with patch("core.episode_order._merge_episode_media", AsyncMock()) as merge, \
+                patch("core.episode_order.rekey_episode_comments", AsyncMock()) as rekey:
             result = await apply_media_change_safely(session, media, mutate, position_is_authoritative=True)
         self.assertIs(result, existing)
         merge.assert_awaited_once_with(session, existing, loser, keep_divergent_files=True, rekey_comments=False)
         self.assertEqual((existing.season_number, existing.episode_number), (18, 4))
-        self.assertEqual(session.execute.await_count, 2)  # lookup + comment re-key
-        rekey = session.execute.await_args_list[1].args[0].compile().params
-        self.assertIn(4242, rekey.values())  # the show's id, not the episode's
-        self.assertNotIn(8019907, rekey.values())
+        rekey.assert_awaited_once_with(session, (292, 18, 2), (292, 18, 4))
 
     async def test_renumber_needs_authoritative_position(self) -> None:
         session, existing, media, loser, mutate = self._renumber_case()

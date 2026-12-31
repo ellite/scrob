@@ -483,10 +483,7 @@ async def apply_media_change_safely(
             and _same_title(existing.title, original_title)
         )
         if renumbered:
-            from core.episode_order import _merge_episode_media
-            from models.comments import Comment
-            from models.show import Show
-            from sqlalchemy import update
+            from core.episode_order import _merge_episode_media, rekey_episode_comments
 
             loser = await db.get(Media, original_media_id)
             if loser is not None:
@@ -502,15 +499,10 @@ async def apply_media_change_safely(
                         )
                         await db.flush()
                         existing.episode_number = original_episode
-                        # Episode comments are keyed by the SHOW's tmdb_id.
-                        show_tmdb_id = await db.scalar(select(Show.tmdb_id).where(Show.id == original_show_id))
-                        await db.execute(
-                            update(Comment).where(
-                                Comment.media_type == "episode",
-                                Comment.tmdb_id == show_tmdb_id,
-                                Comment.season_number == original_season,
-                                Comment.episode_number == stale_episode,
-                            ).values(episode_number=original_episode)
+                        await rekey_episode_comments(
+                            db,
+                            (original_show_id, original_season, stale_episode),
+                            (original_show_id, original_season, original_episode),
                         )
                         await db.flush()
                     logger.warning(
