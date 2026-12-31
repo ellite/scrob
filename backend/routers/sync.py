@@ -638,6 +638,18 @@ async def batch_enrich_items(
             if is_aired_order(await resolve_order_key(db, user_id, stid)):
                 prune_stids.add(stid)
 
+    # A TVDB-canonical show's numbers are TVDB positions, so the TMDB episode at
+    # the same number says nothing about where TMDB has this one.
+    tvdb_canonical_stids: set[int] = set()
+    if season_to_eps:
+        tvdb_res = await db.execute(
+            select(Show.tmdb_id).where(
+                Show.tmdb_id.in_({stid for (stid, _) in season_to_eps}),
+                Show.canonical_source == "tvdb",
+            )
+        )
+        tvdb_canonical_stids = {stid for (stid,) in tvdb_res.all()}
+
     ghost_stubs: list[Media] = []
     tvdb_resolved_season_keys: set[tuple] = set()
     for (stid, sn), ep_list in season_to_eps.items():
@@ -646,7 +658,10 @@ async def batch_enrich_items(
         for media in ep_list:
             ep = ep_map.get(media.episode_number)
             if ep:
-                await apply_media_change_safely(db, media, lambda media=media, ep=ep: apply_ep_data(media, ep))
+                await apply_media_change_safely(
+                    db, media, lambda media=media, ep=ep: apply_ep_data(media, ep),
+                    position_is_authoritative=stid not in tvdb_canonical_stids,
+                )
                 continue
             if (
                 stid in prune_stids
