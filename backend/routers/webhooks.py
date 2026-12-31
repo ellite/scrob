@@ -6,7 +6,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, delete, func
+from sqlalchemy import select, delete, func, or_
 from sqlalchemy.exc import IntegrityError, InvalidRequestError
 from sqlalchemy.orm.exc import StaleDataError
 
@@ -407,6 +407,29 @@ async def _get_connection_by_id(db: AsyncSession, user_id: int, connection_id: i
         )
     )
     return result.scalar_one_or_none()
+
+
+async def _plex_sender_connection_id(db: AsyncSession, user_id: int, payload: dict) -> int | None:
+    """Which of the user's Plex connections sent this webhook.
+
+    Rating keys are only unique within one server. Returns None when the
+    sender can't be told apart, and 0 when it is none of the connections.
+    """
+    result = await db.execute(
+        select(MediaServerConnection.id, MediaServerConnection.plex_machine_identifier).where(
+            MediaServerConnection.user_id == user_id,
+            MediaServerConnection.type == "plex",
+        )
+    )
+    connections = result.all()
+    uuid = (payload.get("Server") or {}).get("uuid")
+    if uuid:
+        for conn_id, identifier in connections:
+            if identifier == uuid:
+                return conn_id
+        if connections and all(identifier for _, identifier in connections):
+            return 0
+    return connections[0][0] if len(connections) == 1 else None
 
 
 async def _get_scrobble_connection_by_id(db: AsyncSession, user_id: int, connection_id: int) -> ScrobbleConnection | None:
@@ -2702,7 +2725,7 @@ async def find_or_create_media_plex(
     # This works even after season remaps where show_id/season_number no longer
     # match what Plex reports in the webhook payload.
     if data.get("plex_rating_key"):
-        cf_result = await db.execute(
+        query = (
             select(Media)
             .join(Collection, Collection.media_id == Media.id)
             .join(CollectionFile, CollectionFile.collection_id == Collection.id)
@@ -2711,9 +2734,18 @@ async def find_or_create_media_plex(
                 CollectionFile.source_id == data["plex_rating_key"],
             )
         )
-        media = cf_result.scalars().first()
-        if media:
-            return media
+        if user_id is not None:
+            query = query.where(Collection.user_id == user_id)
+        sender = data.get("plex_connection_id")
+        if sender is not None:
+            # Some files store no connection; the sender's own come first.
+            query = query.where(
+                or_(CollectionFile.connection_id == sender, CollectionFile.connection_id.is_(None))
+            ).order_by(CollectionFile.connection_id.is_(None))
+        matches = (await db.execute(query)).scalars().all()
+        # With the server unknown, two different items under one key is a guess.
+        if matches and (sender is not None or len({m.id for m in matches}) == 1):
+            return matches[0]
 
     series_tmdb_id: Optional[int] = int(data["grandparent_tmdb_id"]) if data.get("grandparent_tmdb_id") else None
 
@@ -2960,10 +2992,16 @@ async def _handle_plex_webhook(request: Request, db: AsyncSession, api_key: str,
     if not data:
         return {"status": "ignored"}
 
-    if connection_id is not None:
+    # Plex webhooks belong to the account, so any URL can receive any server.
+    sender = await _plex_sender_connection_id(db, user.id, payload)
+    conn = None
+    if sender:
+        conn = await _get_connection_by_id(db, user.id, sender)
+    if conn is None and connection_id is not None:
         conn = await _get_connection_by_id(db, user.id, connection_id)
-    else:
+    elif conn is None:
         conn = await _get_oldest_connection(db, user.id, "plex")
+    data["plex_connection_id"] = connection_id if sender is None else sender
     # "Ignore unmatched items" on the connection (#551, #252).
     data["skip_unmatched"] = bool(conn and conn.ignore_unmatched)
 
@@ -3179,6 +3217,7 @@ async def _handle_plex_webhook(request: Request, db: AsyncSession, api_key: str,
                     item_data["grandparent_tvdb_id"] = plex_client.extract_tvdb_id(grandparent_guids)
                     item_data["grandparent_imdb_id"] = plex_client.extract_imdb_id(grandparent_guids)
                     item_data["skip_unmatched"] = data.get("skip_unmatched", False)
+                    item_data["plex_connection_id"] = conn.id if conn else None
 
                     try:
                         item_media = await find_or_create_media_plex(
@@ -3237,6 +3276,10 @@ async def _handle_plex_webhook(request: Request, db: AsyncSession, api_key: str,
                 if item:
                     quality = plex_client.extract_quality(item.get("Media", []))
 
+            # Only the sending server's files can be replaced by this key.
+            same_server = CollectionFile.connection_id.is_(None)
+            if data.get("plex_connection_id"):
+                same_server = or_(same_server, CollectionFile.connection_id == data["plex_connection_id"])
             old_files_result = await db.execute(
                 select(CollectionFile)
                 .join(Collection)
@@ -3245,6 +3288,7 @@ async def _handle_plex_webhook(request: Request, db: AsyncSession, api_key: str,
                     CollectionFile.source_id == data["plex_rating_key"],
                     Collection.user_id == user.id,
                     Collection.media_id != media.id,
+                    same_server,
                 )
             )
             for old_file in old_files_result.scalars().all():
@@ -3301,6 +3345,7 @@ async def _handle_plex_scrobble_webhook(request: Request, db: AsyncSession, api_
         raise HTTPException(status_code=404, detail="Scrobble connection not found")
     # "Ignore unmatched items" on the connection (#551, #252).
     data["skip_unmatched"] = bool(conn.ignore_unmatched)
+    data["plex_connection_id"] = await _plex_sender_connection_id(db, user.id, payload)
 
     account_title = data.get("account_title", "")
     if account_title and conn.server_username:
