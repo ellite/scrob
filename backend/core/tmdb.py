@@ -695,3 +695,10 @@ async def get_movie_watch_providers(movie_id: int, api_key: str = None) -> dict:
 
 async def get_show_watch_providers(show_id: int, api_key: str = None) -> dict:
     return await _get(f"{TMDB_BASE}/tv/{show_id}/watch/providers", headers=get_headers(api_key))
+
+
+async def get_watch_provider_list(kind: str, watch_region: str, api_key: str = None) -> dict:
+    """The services with titles in a country. kind is "movie" or "tv"."""
+    return await _get(
+        f"{TMDB_BASE}/watch/providers/{kind}", headers=get_headers(api_key), params={"watch_region": watch_region},
+    )

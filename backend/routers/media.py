@@ -38,7 +38,7 @@ from core.episode_order import (
     is_aired_order,
 )
 from models.profile import UserProfileData
-from core import tmdb
+from core import tmdb, watch_providers
 from core.identity import find_media
 from core.watch_stats import get_watch_stats
 from core.limiter import limiter
@@ -3108,6 +3108,22 @@ async def streaming(
         return {"results": []}
 
 
+@router.get("/watch-providers")
+async def list_watch_providers(
+    watch_region: str = Query("US", min_length=2, max_length=2),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user_or_api_key),
+):
+    """The streaming services in a country, for the profile's picker. Empty without a TMDB key."""
+    tmdb_key = await get_user_tmdb_key(db, current_user.id)
+    if not check_tmdb_key(tmdb_key):
+        return {"providers": []}
+    try:
+        return {"providers": await watch_providers.get_services(watch_region.upper(), tmdb_key)}
+    except Exception as e:
+        raise HTTPException(status_code=502, detail="TMDB is unavailable") from e
+
+
 @router.get("/new-episodes")
 async def new_episodes(
     db: AsyncSession = Depends(get_db),
@@ -4579,22 +4595,14 @@ async def get_where_to_watch(
             )
             profile = profile_q.scalar_one_or_none()
             country = (profile.country if profile and profile.country else None) or "US"
-            user_streaming_ids = (
-                {int(s) for s in (profile.streaming_services or [])} if profile else set()
-            )
-
             if media_type == MediaType.movie:
                 providers_data = await tmdb.get_movie_watch_providers(tmdb_id, api_key=tmdb_key)
             else:
                 providers_data = await tmdb.get_show_watch_providers(tmdb_id, api_key=tmdb_key)
 
-            country_data = (providers_data.get("results") or {}).get(country, {})
-            for p in country_data.get("flatrate", []):
-                pid = p.get("provider_id")
-                if user_streaming_ids and pid not in user_streaming_ids:
-                    continue
-                logo = tmdb.poster_url(p.get("logo_path"), size="w92") if p.get("logo_path") else None
-                _add({"type": "streaming", "name": p.get("provider_name"), "logo": logo})
+            selected_ids = watch_providers.selected_provider_ids(profile)
+            for source in watch_providers.streaming_sources(providers_data, country, selected_ids):
+                _add(source)
         except Exception:
             pass
 
@@ -5891,6 +5899,9 @@ def _normalize_path(path: str | None, size: str = "w500") -> str | None:
     return tmdb.poster_url(path, size=size)
 
 
+MAX_PICK_SERVICES = 6
+
+
 @router.get("/pick")
 async def pick_for_me(
     type: str = Query("movie"),
@@ -5911,7 +5922,7 @@ async def pick_for_me(
     conns_q = await db.execute(select(MediaServerConnection).where(MediaServerConnection.user_id == current_user.id))
     connections = conns_q.scalars().all()
 
-    streaming_ids = [int(s) for s in (profile.streaming_services or [])] if profile else []
+    streaming_ids = watch_providers.selected_provider_ids(profile)
     region = (profile.country if profile and profile.country else None) or "US"
     has_media_server = bool(connections)
 
@@ -5998,7 +6009,8 @@ async def pick_for_me(
             if len(streaming_candidates) + len(collection_items) >= 15:
                 break
             coros = []
-            for pid in streaming_ids:
+            # Asked one by one, so a large service can't crowd out the small ones.
+            for pid in random.sample(streaming_ids, min(len(streaming_ids), MAX_PICK_SERVICES)):
                 kwargs: dict = dict(watch_provider_id=pid, watch_region=region, api_key=tmdb_key)
                 if tier["min_rating"]:
                     kwargs["min_rating"] = tier["min_rating"]
@@ -6102,17 +6114,8 @@ async def pick_for_me(
                 providers_data = await tmdb.get_movie_watch_providers(pick["tmdb_id"], api_key=tmdb_key)
             else:
                 providers_data = await tmdb.get_show_watch_providers(pick["tmdb_id"], api_key=tmdb_key)
-
-            region_providers = providers_data.get("results", {}).get(region, {})
-            flatrate = region_providers.get("flatrate", [])
-            str_streaming_ids = [str(s) for s in streaming_ids]
-            for p in flatrate:
-                if str(p.get("provider_id", "")) in str_streaming_ids:
-                    sources.append({
-                        "type": "streaming",
-                        "name": p.get("provider_name"),
-                        "logo": f"https://image.tmdb.org/t/p/w45{p['logo_path']}" if p.get("logo_path") else None,
-                    })
+            if streaming_ids:
+                sources = watch_providers.streaming_sources(providers_data, region, streaming_ids)
         except Exception:
             pass
 

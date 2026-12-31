@@ -2,6 +2,7 @@
 import Base from "../layouts/Base.astro";
 import { api } from "../lib/api";
 import type { UserPreferences, PrivacyLevel } from "../lib/api";
+import JustWatchAttribution from "../components/JustWatchAttribution.astro";
 import { genreLabel, localizedCountryName, localizedLanguageName, sortByLabel } from "../lib/labels";
 import { m } from "../paraglide/messages.js";
 
@@ -99,15 +100,6 @@ const SHOW_GENRES = [
 ];
 
 const ALL_GENRES = [...new Set([...MOVIE_GENRES, ...SHOW_GENRES])].sort();
-
-const STREAMING_SERVICES = [
-  { id: "8",    name: "Netflix" },
-  { id: "9",    name: "Prime Video" },
-  { id: "337",  name: "Disney+" },
-  { id: "350",  name: "Apple TV+" },
-  { id: "1899", name: "Max" },
-  { id: "15",   name: "Hulu" },
-];
 
 const COUNTRIES = [
   ["DZ","Algeria"],["AR","Argentina"],["AU","Australia"],["AT","Austria"],
@@ -340,21 +332,19 @@ const COUNTRIES = [
         <p class="text-sm text-zinc-400 mb-4">
           {m.profile_settings_streaming_hint()}
         </p>
-        <div id="streaming-chips" class="flex flex-wrap gap-2">
-          {STREAMING_SERVICES.map(({ id, name }) => {
-            const active = prefs.streaming_services.includes(id);
-            return (
-              <button
-                type="button"
-                data-chip="streaming"
-                data-value={id}
-                class={`chip px-5 py-3 rounded-full border text-base font-medium transition-all cursor-pointer active:scale-95 active:opacity-70 ${active ? "bg-blue-500/20 border-blue-500 text-blue-400" : "bg-zinc-900 border-zinc-700 text-zinc-400 hover:border-zinc-500 hover:text-zinc-200"}`}
-              >
-                {name}
-              </button>
-            );
-          })}
+        <input
+          type="search"
+          id="streaming-search"
+          placeholder={m.profile_settings_streaming_search()}
+          aria-label={m.profile_settings_streaming_search()}
+          class="w-full max-w-xs mb-4 bg-zinc-900 border border-zinc-800 rounded-lg px-4 py-3 text-zinc-100 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all"
+        />
+        <div id="streaming-chips" class="flex flex-wrap gap-2" data-picked={JSON.stringify(prefs.streaming_services)}>
+          <span class="text-sm text-zinc-500">{m.common_loading()}</span>
         </div>
+        <p id="streaming-status" role="status" class="text-sm text-zinc-500"></p>
+        <button type="button" id="streaming-more" class="hidden mt-4 text-sm font-bold text-blue-400 hover:underline cursor-pointer">{m.profile_settings_streaming_more()}</button>
+        <JustWatchAttribution class="mt-4" />
       </section>
 
       <!-- Favourite Movie Genres -->
@@ -447,6 +437,8 @@ const COUNTRIES = [
 
 <script>
   import { m } from '../paraglide/messages.js';
+  import type { WatchProvider } from '../lib/api';
+  import { STREAMING_SERVICES, serviceChoices, serviceNames } from '../lib/streaming-services';
 
   function setup() {
     const appData = document.getElementById('app-data');
@@ -578,6 +570,75 @@ const COUNTRIES = [
       });
     });
 
+    // Streaming services: the ones in the chosen country, picked ones first.
+    // Loaded here so the page doesn't wait for TMDB, and again when the country changes.
+    const STREAMING_VISIBLE = 24;
+    const streamingChips = document.getElementById('streaming-chips') as HTMLDivElement | null;
+    const streamingSearch = document.getElementById('streaming-search') as HTMLInputElement | null;
+    const streamingMore = document.getElementById('streaming-more') as HTMLButtonElement | null;
+    const streamingStatus = document.getElementById('streaming-status');
+    const countrySelect = document.getElementById('country') as HTMLSelectElement | null;
+    const pickedServices = new Set<string>(JSON.parse(streamingChips?.dataset.picked ?? '[]'));
+    let services: WatchProvider[] = STREAMING_SERVICES;
+    let servicesLoaded = false;
+    let seenNames: Record<string, string> = {};
+    let showAllServices = false;
+
+    function renderServices() {
+      const search = streamingSearch?.value ?? '';
+      const choices = serviceChoices(services, pickedServices, search, seenNames);
+      const limit = search || showAllServices ? choices.length : Math.max(STREAMING_VISIBLE, pickedServices.size);
+      streamingChips?.replaceChildren(...choices.slice(0, limit).map(service => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'chip inline-flex items-center gap-2 px-4 py-2.5 rounded-full border text-sm font-medium transition-all cursor-pointer active:scale-95 active:opacity-70';
+        const update = () => {
+          setChipActive(btn, pickedServices.has(service.id));
+          btn.setAttribute('aria-pressed', String(pickedServices.has(service.id)));
+        };
+        update();
+        if (service.logo) {
+          const img = document.createElement('img');
+          img.src = service.logo;
+          img.alt = '';
+          img.className = 'w-6 h-6 rounded';
+          btn.append(img);
+        }
+        btn.append(!service.listed && servicesLoaded ? m.profile_settings_streaming_unlisted({ service: service.name }) : service.name);
+        btn.addEventListener('click', () => {
+          if (!pickedServices.delete(service.id)) pickedServices.add(service.id);
+          update();
+        });
+        return btn;
+      }));
+      streamingMore?.classList.toggle('hidden', choices.length <= limit);
+      if (streamingStatus) streamingStatus.textContent = choices.length ? '' : m.common_no_results_found();
+    }
+
+    async function loadServices() {
+      const country = countrySelect?.value || 'US';
+      const res = await fetch(`/api/proxy/media/watch-providers?watch_region=${country}`, {
+        headers: { 'Authorization': `Bearer ${token}` },
+      }).catch(() => null);
+      const providers: WatchProvider[] = res?.ok ? (await res.json()).providers : [];
+      // The country may have been changed again while this was loading.
+      if ((countrySelect?.value || 'US') !== country) return;
+      servicesLoaded = providers.length > 0;
+      services = servicesLoaded ? providers : STREAMING_SERVICES;
+      seenNames = { ...seenNames, ...serviceNames(services) };
+      renderServices();
+    }
+    loadServices();
+    countrySelect?.addEventListener('change', loadServices);
+    streamingSearch?.addEventListener('input', renderServices);
+    streamingMore?.addEventListener('click', () => {
+      const shown = streamingChips?.children.length ?? 0;
+      showAllServices = true;
+      renderServices();
+      // The button is gone now, so move on to the first service it revealed.
+      (streamingChips?.children[shown] as HTMLElement | undefined)?.focus();
+    });
+
     // Privacy radio buttons
     document.querySelectorAll<HTMLInputElement>('input[name="privacy_level"]').forEach(radio => {
       radio.addEventListener('change', () => {
@@ -631,7 +692,7 @@ const COUNTRIES = [
             content_language: contentLanguage || null,
             metadata_language: metadataLanguage || null,
             privacy_level: (document.querySelector('input[name="privacy_level"]:checked') as HTMLInputElement | null)?.value,
-            streaming_services: activeChips('streaming'),
+            streaming_services: [...pickedServices],
             movie_genres: activeChips('movie-genre'),
             show_genres: activeChips('show-genre'),
             disliked_genres: activeChips('disliked-genre'),

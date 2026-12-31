@@ -471,6 +471,13 @@ export interface OidcExchangeResponse {
 
 export type PrivacyLevel = "public" | "friends_only" | "private";
 
+/** A streaming service; id is its TMDB watch-provider id. */
+export interface WatchProvider {
+  id: string;
+  name: string;
+  logo: string | null;
+}
+
 export interface UserPreferences {
   display_name: string | null;
   bio: string | null;
@@ -1546,6 +1553,9 @@ export const api = {
 
     forYou: (token?: string) =>
       get<{ results: MediaItem[] }>("/media/for-you", {}, token),
+
+    watchProviders: (watch_region: string, token: string) =>
+      get<{ providers: WatchProvider[] }>("/media/watch-providers", { watch_region }, token),
 
     collect: (body: { tmdb_id: number; media_type: string }, token: string) =>
       post<{ status: string; message: string }>("/media/collect", body, token),
