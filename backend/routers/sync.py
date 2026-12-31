@@ -1726,6 +1726,7 @@ async def _fan_out_changes_to_other_connections(
                 watch_check_result = await db.execute(
                     select(WatchEvent.media_id).where(
                         WatchEvent.user_id == user_id,
+                        WatchEvent.completed == True,  # Simkl would file a started title as watched
                         WatchEvent.media_id.in_(list(rated_movie_ids)),
                     ).distinct()
                 )
@@ -1741,7 +1742,8 @@ async def _fan_out_changes_to_other_connections(
                     select(Show.tmdb_id)
                     .join(Media, Media.show_id == Show.id)
                     .join(WatchEvent, WatchEvent.media_id == Media.id)
-                    .where(WatchEvent.user_id == user_id, Show.tmdb_id.in_(rated_show_tmdb_ids))
+                    .where(WatchEvent.user_id == user_id, WatchEvent.completed == True,
+                           Show.tmdb_id.in_(rated_show_tmdb_ids))
                     .distinct()
                 )
                 shows_with_watched_episode = {row[0] for row in watched_show_result.all()}
