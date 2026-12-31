@@ -480,7 +480,7 @@ Scrob talks to [Silo](https://siloserver.org) through its native `/api/v2` API.
 
 Series and season ratings are not synchronized. Movies and series that carry only an IMDb or TVDB ID in Silo are looked up on TMDB.
 
-A connection reads Silo on each pull, so set a **Pull interval** to keep it current. For live Now Playing, the [Silo plugin for Scrob](https://github.com/Silo-Community/silo-plugin-watchprovider-scrob) reports playback as it happens. Plays that arrive both ways are merged when they fall within your duplicate watch window.
+A connection reads Silo on each pull, so set a **Pull interval** to keep it current.
 
 ---
 

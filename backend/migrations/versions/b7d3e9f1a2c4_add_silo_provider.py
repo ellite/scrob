@@ -1,7 +1,7 @@
 """add Silo provider
 
 Revision ID: b7d3e9f1a2c4
-Revises: listautowatch
+Revises: origwatched01
 Create Date: 2026-12-31
 """
 
@@ -10,7 +10,7 @@ import sqlalchemy as sa
 
 
 revision = "b7d3e9f1a2c4"
-down_revision = "listautowatch"
+down_revision = "origwatched01"
 branch_labels = None
 depends_on = None
 

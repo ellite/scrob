@@ -2114,7 +2114,7 @@
   "conn_silo_key_hint": "Crie a chave no Silo com os âmbitos catalog:read, watch:read, watch:write e libraries:read.",
   "conn_silo_test_to_load_profiles": "Prima Testar para carregar os perfis",
   "conn_silo_choose_profile": "Escolha o perfil do Silo a sincronizar e prima Adicionar novamente.",
-  "conn_silo_live_hint": "O Silo é lido em cada importação. Para ver a reprodução em direto, use o plugin do Silo para o Scrob.",
+  "conn_silo_live_hint": "O Silo é lido em cada importação, por isso defina um intervalo de importação para o manter atualizado.",
   "conn_provider_password": "Palavra-passe do {provider}",
   "conn_item_collection_status": "estado da coleção",
   "conn_item_watched_status": "estado de visualização",

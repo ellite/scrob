@@ -2114,7 +2114,7 @@
   "conn_silo_key_hint": "Create the key in Silo with the scopes catalog:read, watch:read, watch:write and libraries:read.",
   "conn_silo_test_to_load_profiles": "Press Test to load profiles",
   "conn_silo_choose_profile": "Choose the Silo profile to sync, then press Add again.",
-  "conn_silo_live_hint": "Silo is read on each pull. For live Now Playing, use the Silo plugin for Scrob.",
+  "conn_silo_live_hint": "Silo is read on each pull, so set a pull interval to keep it current.",
   "conn_provider_password": "{provider} Password",
   "conn_item_collection_status": "collection status",
   "conn_item_watched_status": "watched status",
