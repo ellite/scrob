@@ -34,6 +34,7 @@ from .oauth_device import OAuthDeviceGrant
 from .external_rating import ExternalRating
 from .oidc_identity import OidcIdentity
 from .saved_filter import SavedFilter
+from .tmdb_cache import TmdbCache
 
 __all__ = [
     "ExternalRating",
@@ -60,7 +61,7 @@ __all__ = [
     "GlobalSettings",
     "ShowSeasonOverride",
     "MediaRequest",
-    "ImageCache",
+    "ImageCache", "TmdbCache",
     "MediaTranslation",
     "ShowTranslation",
     "EpisodeOrderMapping", "UserShowEpisodeOrder", "ShowEpisodePosition",

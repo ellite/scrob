@@ -317,8 +317,9 @@ async def delete_user(
 async def backup_database(_: User = Depends(require_admin)):
     conn = await asyncpg_conn()
     try:
+        # tmdb_cache is rebuilt from TMDB on demand and can dwarf the user data.
         rows = await conn.fetch(
-            "SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename != 'alembic_version'"
+            "SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename NOT IN ('alembic_version', 'tmdb_cache')"
         )
         tables = [r["tablename"] for r in rows]
 

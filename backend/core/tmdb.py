@@ -1,8 +1,16 @@
 import asyncio
 import contextlib
+import logging
 import time
+from datetime import timedelta
+from urllib.parse import urlencode
 import httpx
+from sqlalchemy import delete
+from sqlalchemy.dialects.postgresql import insert
 from core.config import settings
+from core.timeutil import utcnow
+from db import AsyncSessionLocal
+from models.tmdb_cache import TmdbCache
 
 TMDB_BASE = "https://api.themoviedb.org/3"
 TMDB_BASE_V4 = "https://api.themoviedb.org/4"
@@ -156,7 +164,8 @@ async def _get(
 
     An entry past its TTL is returned at once and refreshed in the background;
     only one more than _MAX_STALE past it makes the caller wait. A failed
-    refresh keeps the old entry, so it keeps serving while TMDB is down.
+    refresh keeps the old entry, so it keeps serving while TMDB is down. An
+    in-memory miss tries the persisted copy in tmdb_cache before TMDB.
 
     On a miss, raises TMDBUnavailable immediately (no HTTP attempt) while the
     circuit breaker is open — see the _breaker_* helpers above.
@@ -165,6 +174,16 @@ async def _get(
         return await _fetch(url, headers, params, max_retries)
     key = (url, tuple(sorted((params or {}).items())))
     entry = _cache.get(key)
+    if entry is None and _persists(url) and key not in _inflight:
+        # Coalesce cold reads just like TMDB fetches. A cancelled reader must
+        # not cancel the lookup for everyone else.
+        read = _db_reads.get(key)
+        if read is None:
+            read = asyncio.create_task(_db_load(key, cache_ttl))
+            _db_reads[key] = read
+            read.add_done_callback(lambda _: _db_reads.pop(key, None))
+        await asyncio.shield(read)
+        entry = _cache.get(key)
     if entry is not None:
         expires_at, value = entry
         now = time.monotonic()
@@ -192,9 +211,70 @@ def _refresh(key: tuple, url: str, headers: dict, params: dict, max_retries: int
             # t.exception() also marks a background failure as retrieved (no asyncio warning).
             if not t.cancelled() and t.exception() is None:
                 _cache.set(key, t.result(), ttl)
+                if _persists(url) and len(_db_writes) < _MAX_PENDING_WRITES:
+                    write = asyncio.create_task(_db_save(key, t.result()))
+                    _db_writes.add(write)
+                    write.add_done_callback(_db_writes.discard)
 
         task.add_done_callback(done)
     return task
+
+
+# Leave connections for normal requests and bound the backlog if Postgres stalls.
+_DB_TIMEOUT = 0.25
+_db_slots = asyncio.Semaphore(8)
+_MAX_PENDING_WRITES = 256
+_db_reads: dict[tuple, asyncio.Task] = {}
+_db_writes: set[asyncio.Task] = set()
+_log = logging.getLogger(__name__)
+
+
+def _persists(url: str) -> bool:
+    # Search keys contain user-entered text.
+    return settings.tmdb_cache_persist and "/search/" not in url
+
+
+def _db_key(key: tuple) -> str:
+    return f"{key[0]}?{urlencode(key[1])}"
+
+
+async def _db_load(key: tuple, ttl: float) -> None:
+    async def read():
+        async with _db_slots, AsyncSessionLocal() as db:
+            return await db.get(TmdbCache, _db_key(key))
+
+    try:
+        row = await asyncio.wait_for(read(), _DB_TIMEOUT)
+    except Exception:
+        _log.debug("TMDB cache read failed", exc_info=True)
+        return
+    if row is not None and _cache.get(key) is None:
+        # Preserve the original expiry across restarts.
+        remaining = ttl - (utcnow() - row.fetched_at).total_seconds()
+        if remaining > -_MAX_STALE:
+            _cache.set(key, row.value, remaining)
+
+
+async def _db_save(key: tuple, value: dict) -> None:
+    fetched_at = utcnow()
+    try:
+        async with _db_slots, AsyncSessionLocal() as db:
+            stmt = insert(TmdbCache).values(key=_db_key(key), value=value, fetched_at=fetched_at)
+            await db.execute(stmt.on_conflict_do_update(
+                index_elements=[TmdbCache.key],
+                set_={"value": stmt.excluded.value, "fetched_at": stmt.excluded.fetched_at},
+                where=TmdbCache.fetched_at < stmt.excluded.fetched_at,
+            ))
+            await db.commit()
+    except Exception:
+        _log.debug("TMDB cache write failed", exc_info=True)
+
+
+async def prune_cache(db) -> None:
+    if settings.tmdb_cache_persist:
+        cutoff = utcnow() - timedelta(seconds=DEFAULT_CACHE_TTL + _MAX_STALE)
+        await db.execute(delete(TmdbCache).where(TmdbCache.fetched_at < cutoff))
+        await db.commit()
 
 
 async def _fetch(url: str, headers: dict, params: dict, max_retries: int) -> dict:

@@ -150,6 +150,11 @@ async def _auto_sync_scheduler():
                     except Exception as e:
                         log.error(f"Sync job pruning failed: {e}")
                         await db.rollback()
+                    try:
+                        await tmdb.prune_cache(db)
+                    except Exception:
+                        log.exception("TMDB cache pruning failed")
+                        await db.rollback()
                 result = await db.execute(
                     select(MediaServerConnection).where(
                         or_(
