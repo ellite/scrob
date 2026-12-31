@@ -486,6 +486,7 @@ export interface UserPreferences {
 }
 
 export interface UserSettings {
+  bingebase_auto_push_interval: number | null;
   tmdb_api_key: string | null;
   has_effective_tmdb_key: boolean;
   has_global_tmdb_key: boolean;
