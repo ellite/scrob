@@ -461,7 +461,7 @@ Inbound Nuvio identifiers are normalized to TMDB for Scrob's internal matching. 
 
 ## Silo Synchronization
 
-Scrob talks to [Silo](https://siloserver.org) through its native `/api/v2` API.
+Scrob talks to [Silo](https://siloserver.org) through its native `/api/v2` API. It needs a recent Silo release (tested with 0.24.2); connecting an older server is refused.
 
 ### Connect Silo
 
@@ -474,11 +474,11 @@ Scrob talks to [Silo](https://siloserver.org) through its native `/api/v2` API.
 | | Silo → Scrob | Scrob → Silo |
 | --- | --- | --- |
 | Collection | Movies and episodes in the selected libraries | - |
-| Watched status | Every finished play of items Silo shows as watched, with its date | Yes, dated when Silo receives it |
-| Ratings | Movies and episodes | Movies and episodes, rounded to whole numbers |
+| Watched status | Items Silo shows as watched, dated by their last watch | Yes, dated when Silo receives it |
+| Ratings | Movies | Movies, rounded to whole numbers |
 | Playback progress | Resume positions | - |
 
-Series and season ratings are not synchronized. Movies and series that carry only an IMDb or TVDB ID in Silo are looked up on TMDB.
+Series, season and episode ratings are not synchronized (Silo has no episode ratings). Silo only reports the latest watch of each movie or series, so earlier replays are not imported. Movies and series that carry only an IMDb or TVDB ID in Silo are looked up on TMDB.
 
 A connection reads Silo on each pull, so set a **Pull interval** to keep it current.
 

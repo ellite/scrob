@@ -99,6 +99,27 @@ class RequestTests(SiloTestCase):
             await silo.validate_connection(URL, KEY, "p1")
 
 
+class VersionTests(SiloTestCase):
+    def routes(self, batch):
+        return {
+            ("GET", "profiles"): ok({"items": [{"id": "p1", "name": "Main"}]}),
+            ("GET", "user/libraries"): ok({"items": []}),
+            ("GET", "catalog"): ok({"items": []}),
+            ("GET", "progress"): ok({"items": []}),
+            ("POST", "catalog/items/batch"): batch,
+        }
+
+    async def test_server_without_the_batch_lookup_is_refused(self):
+        self.serve(self.routes(httpx.Response(405)))
+        with self.assertRaisesRegex(silo.SiloAPIError, "too old"):
+            await silo.validate_connection(URL, KEY, "p1")
+
+    async def test_current_server_is_accepted(self):
+        self.serve(self.routes(ok({"items": []})))
+        profile, _ = await silo.validate_connection(URL, KEY, "p1")
+        self.assertEqual(profile["id"], "p1")
+
+
 class ProfileTests(unittest.TestCase):
     PROFILES = [{"id": "p1", "name": "Main"}, {"id": "p2", "name": "Kid"}]
 
@@ -160,10 +181,16 @@ class NormalizeTests(SiloTestCase):
                 entry("e1", "playback"), entry("e2", "manual"), entry("e3", "playback", completed=False),
             ]}),
             ("GET", "ratings"): ok({"items": [{"item_id": "m1", "rating": 9}]}),
+            ("GET", "progress"): ok({"items": [
+                {"media_item_id": "e4", "completed": True, "updated_at": "2026-02-03T04:05:06.000Z"},
+                {"media_item_id": "e5", "completed": False, "updated_at": "2026-02-03T04:05:06.000Z"},
+            ]}),
         })
         data = await silo.get_watch_data(URL, KEY, "p1", history=True, ratings=True)
         self.assertEqual(dict(data.plays), {"e1": [datetime(2026, 1, 2, 3, 4, 5)]})
-        self.assertEqual(list(data.marks), ["e2"])
+        # e4 is finished but absent from history, which keeps one entry per series.
+        self.assertEqual(list(data.marks), ["e2", "e4"])
+        self.assertEqual(data.marks["e4"], [datetime(2026, 2, 3, 4, 5, 6)])
         self.assertEqual(data.ratings, {"m1": 9})
 
 

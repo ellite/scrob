@@ -1407,7 +1407,8 @@ async def _fan_out_changes_to_other_connections(
                             push_tasks.append(_guarded(jellyfin.set_rating(conn.url, conn.token, conn.server_user_id, sid, rating)))
                         elif conn.type == "emby":
                             push_tasks.append(_guarded(emby.set_rating(conn.url, conn.token, conn.server_user_id, sid, rating)))
-                        elif conn.type == "silo":
+                        elif conn.type == "silo" and media.media_type != MediaType.episode:
+                            # Silo has no episode ratings.
                             push_tasks.append(_guarded(silo.set_rating(conn.url, conn.token, conn.server_user_id, sid, rating)))
 
     season_tmdb_ids: dict[RatingKey, int] = {}
@@ -7699,13 +7700,17 @@ async def _run_full_push(user_id: int, connection_id: int, job_id: int, incremen
                     }
 
             if conn.push_ratings:
-                ratings_result = await db.execute(
-                    select(Rating.media_id, Rating.season_number, Rating.rating).where(
-                        Rating.user_id == user_id,
-                        Rating.rating.isnot(None),
-                        Rating.episode_order.is_(None),
-                    )
+                ratings_query = select(Rating.media_id, Rating.season_number, Rating.rating).where(
+                    Rating.user_id == user_id,
+                    Rating.rating.isnot(None),
+                    Rating.episode_order.is_(None),
                 )
+                if conn.type == "silo":
+                    # Silo has no episode ratings.
+                    ratings_query = ratings_query.join(Media, Media.id == Rating.media_id).where(
+                        Media.media_type != MediaType.episode
+                    )
+                ratings_result = await db.execute(ratings_query)
                 ratings_map = {
                     (media_id, season_number): float(rating)
                     for media_id, season_number, rating in ratings_result.all()

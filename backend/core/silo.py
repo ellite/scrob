@@ -181,6 +181,13 @@ async def validate_connection(url: str, token: str, profile_id: str | None = Non
             ("progress", {"limit": 1}),
         ):
             await _request(client, "GET", url, token, profile["id"], path, params=params)
+        # Older servers lack this lookup, and pushes would fail without saying so.
+        try:
+            await _get_cards(client, url, token, profile["id"], ["scrob-version-check"])
+        except SiloAPIError as exc:
+            if exc.status not in (404, 405):
+                raise
+            raise SiloAPIError("This Silo version is too old for Scrob. Update Silo and try again.", exc.status) from exc
     return profile, profiles
 
 
@@ -205,6 +212,13 @@ async def get_watch_data(url: str, token: str, profile_id: str, *, history: bool
                     continue
                 bucket = data.plays if watch.get("source") in PLAY_SOURCES else data.marks
                 bucket[watch["media_item_id"]].append(watched_at)
+            # History lists only the latest watch of each movie or series, so
+            # most finished items get their date from here. A push moves it
+            # too, so like a mark it only dates items new to Scrob.
+            async for item in _pages(client, url, token, profile_id, "progress", {"status": "completed"}):
+                watched_at = parse_time(item.get("updated_at"))
+                if item.get("completed") and item.get("media_item_id") and watched_at:
+                    data.marks[item["media_item_id"]].append(watched_at)
         if ratings:
             async for item in _pages(client, url, token, profile_id, "ratings"):
                 data.ratings[item["item_id"]] = item["rating"]
