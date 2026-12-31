@@ -54,15 +54,15 @@ const sonarrConfigured   = !!(settings.sonarr_url && settings.sonarr_token);
               const typeLabel = conn.type === "jellyfin" ? "Jellyfin" : conn.type === "emby" ? "Emby" : conn.type === "plex" ? "Plex" : conn.type === "stremio" ? "Stremio" : conn.type === "arvio" ? "ARVIO" : "Nuvio";
               return (
               <div class="bg-zinc-900 border border-zinc-800 rounded-2xl overflow-hidden" data-connection-id={conn.id}>
-                <div class="collapsible-header flex items-center justify-between px-6 py-4 hover:bg-zinc-900/40 cursor-pointer transition-colors select-none" data-target={`conn-body-${conn.id}`}>
-                  <div class="flex items-center gap-4 pointer-events-none">
+                <div class="collapsible-header flex items-center justify-between gap-3 px-4 sm:px-6 py-4 hover:bg-zinc-900/40 cursor-pointer transition-colors select-none" data-target={`conn-body-${conn.id}`}>
+                  <div class="flex items-center gap-4 min-w-0 pointer-events-none">
                     <Fragment set:html={connectionIconHtml(conn.type)} />
-                    <div class="flex flex-col gap-0.5">
-                      <span class="font-medium text-zinc-200 flex items-center gap-2">
+                    <div class="flex flex-col gap-0.5 min-w-0 break-words">
+                      <span class="font-medium text-zinc-200 flex flex-wrap items-center gap-2">
                         {conn.name}
                         <span id={`conn-status-${conn.id}`} class="hidden text-xs font-normal px-1.5 py-0.5 rounded pointer-events-auto"></span>
                       </span>
-                      <span class="text-xs text-zinc-500">{typeLabel} · {conn.url}</span>
+                      <span class="text-xs text-zinc-500 break-all">{typeLabel} · {conn.url}</span>
                     </div>
                   </div>
                   <div class="flex items-center gap-2">
@@ -543,10 +543,10 @@ const sonarrConfigured   = !!(settings.sonarr_url && settings.sonarr_token);
               const identity = conn.type === "plex" ? conn.server_username : conn.server_user_id;
               return (
               <div class="bg-zinc-900 border border-zinc-800 rounded-2xl overflow-hidden" data-scrobble-conn-id={conn.id}>
-                <div class="collapsible-header flex items-center justify-between px-6 py-4 hover:bg-zinc-900/40 cursor-pointer transition-colors select-none" data-target={`scrobble-body-${conn.id}`}>
-                  <div class="flex items-center gap-4 pointer-events-none">
+                <div class="collapsible-header flex items-center justify-between gap-3 px-4 sm:px-6 py-4 hover:bg-zinc-900/40 cursor-pointer transition-colors select-none" data-target={`scrobble-body-${conn.id}`}>
+                  <div class="flex items-center gap-4 min-w-0 pointer-events-none">
                     <Fragment set:html={connectionIconHtml(conn.type)} />
-                    <div class="flex flex-col gap-0.5">
+                    <div class="flex flex-col gap-0.5 min-w-0 break-words">
                       <span class="font-medium text-zinc-200">{conn.name}</span>
                       <span class="text-xs text-zinc-500">{typeLabel}{identity ? ` · ${identity}` : ' · Webhook only'}</span>
                     </div>
