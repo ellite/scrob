@@ -9,6 +9,17 @@ export function formatShortDuration(totalMinutes: number): string {
   return minutes > 0 ? m.duration_hours_minutes({ hours, minutes }) : m.duration_hours({ hours });
 }
 
+// Coloured status pill for a Next Up item (#195), or null when it has none.
+export function nextUpLabel(label?: string | null): { text: string; classes: string } | null {
+  if (label === "new_season") {
+    return { text: m.next_up_label_new_season(), classes: "text-emerald-300 bg-emerald-500/10 border-emerald-500/30" };
+  }
+  if (label === "season_finale") {
+    return { text: m.next_up_label_season_finale(), classes: "text-amber-300 bg-amber-500/10 border-amber-500/30" };
+  }
+  return null;
+}
+
 export function formatEpisodesLeft(
   episodesLeft?: number | null,
   remainingRuntime?: number | null,
