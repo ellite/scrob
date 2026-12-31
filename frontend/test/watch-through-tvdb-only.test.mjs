@@ -10,16 +10,16 @@ const pagePath = path.join(
 );
 
 // Since #581 the TVDB episode page also renders TVDB-only episodes of
-// TMDB-linked shows. There `seriesId` is the TVDB id; with tvdbOnly=false the
-// button would send it as series_tmdb_id (a different show). So the button may
-// only appear for shows without a TMDB id, and then always as tvdbOnly.
-test("watch-through button on the TVDB episode page is limited to shows without a TMDB id", async () => {
+// TMDB-linked shows. There the page's `id` is the TVDB id: it must go out as
+// series_tvdb_id, with the show's TMDB id as series_tmdb_id (a different number).
+test("watch-through on the TVDB episode page never passes the TVDB id off as a TMDB id", async () => {
   const page = await readFile(pagePath, "utf8");
   const buttons = page.match(/<WatchThroughButton\b[^>]*\/>/g) ?? [];
   assert.equal(buttons.length, 1, "exactly one watch-through button on the page");
-  assert.match(buttons[0], /tvdbOnly=\{true\}/);
+  assert.match(buttons[0], /seriesId=\{episode\.show\.tmdb_id \?\? Number\(id\)\}/);
+  assert.match(buttons[0], /tvdbOnly=\{!episode\.show\.tmdb_id\}/);
+  assert.match(buttons[0], /tvdbId=\{Number\(id\)\}/);
   const line = page.split(/\r?\n/).find((l) => l.includes("<WatchThroughButton"));
-  assert.match(line, /!episode\.show\.tmdb_id\s*&&\s*<WatchThroughButton\b/);
-  // Specials stay excluded as before.
+  // Specials stay excluded.
   assert.match(line, /Number\(season_number\)\s*>\s*0\s*&&/);
 });

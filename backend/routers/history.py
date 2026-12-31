@@ -2626,7 +2626,9 @@ async def _resolve_series_show(db: AsyncSession, tmdb_id: int | None, tvdb_id: i
     return await find_show(db, tmdb_id=tmdb_id)
 
 
-async def _fetch_tvdb_season_episodes(db: AsyncSession, show: Show, season_number: int, user_id: int) -> list[dict]:
+async def _fetch_tvdb_season_episodes(
+    db: AsyncSession, show: Show, season_number: int, user_id: int, tvdb_id: int | None = None,
+) -> list[dict]:
     from routers.shows import get_user_tvdb_key
     import core.tvdb as tvdb_client
 
@@ -2635,10 +2637,68 @@ async def _fetch_tvdb_season_episodes(db: AsyncSession, show: Show, season_numbe
         raise HTTPException(status_code=400, detail="TVDB API key not configured")
     tvdb_lang = tvdb_client.tvdb_language(await get_user_metadata_language(db, user_id))
     try:
-        raw_eps = await tvdb_client.get_series_episodes(show.tvdb_id, season_number, tvdb_api_key, language=tvdb_lang)
+        raw_eps = await tvdb_client.get_series_episodes(tvdb_id or show.tvdb_id, season_number, tvdb_api_key, language=tvdb_lang)
     except Exception as e:
         raise HTTPException(status_code=404, detail=f"TVDB season fetch failed: {e}")
     return [tvdb_client.format_episode(e) for e in raw_eps]
+
+
+async def _split_tvdb_season_for_watch_through(
+    db: AsyncSession, show: Show, body: "SeasonWatchRequest", user_id: int, tmdb_api_key: str | None,
+) -> tuple[set[tuple[int, int]], list[dict]]:
+    """For a show on both providers, sorts a TheTVDB season's episodes up to
+    through_episode into (TMDB positions of the mapped ones, TVDB-only ones).
+
+    Resolves each episode the way the TVDB episode page does: an unmapped one
+    that TMDB may well have under some number is left out rather than guessed.
+    """
+    from core.enrichment import tmdb_season_covers
+    from core.episode_order import ensure_episode_order_mapping
+    from routers.shows import get_user_tvdb_key
+
+    episodes = await _fetch_tvdb_season_episodes(
+        db, show, body.season_number, user_id, tvdb_id=body.series_tvdb_id,
+    )
+
+    async def load_mappings() -> list[EpisodeOrderMapping]:
+        return list((await db.execute(
+            select(EpisodeOrderMapping).where(EpisodeOrderMapping.series_tmdb_id == show.tmdb_id)
+        )).scalars().all())
+
+    mappings = await load_mappings()
+    if not mappings:
+        try:
+            await ensure_episode_order_mapping(
+                db, show.tmdb_id, tmdb_api_key, await get_user_tvdb_key(db, user_id),
+            )
+            mappings = await load_mappings()
+        except Exception:
+            # A show TMDB and TVDB share no episode of has nothing to map.
+            logger.info("No TMDB/TVDB episode mapping for show %s", show.tmdb_id, exc_info=True)
+    by_id = {m.tvdb_id: m for m in mappings}
+    by_position = {(m.tvdb_season_number, m.tvdb_episode_number): m for m in mappings}
+
+    # Without TMDB's season list every unmapped episode would look TVDB-only.
+    if not (show.tmdb_data or {}).get("seasons"):
+        data = await tmdb.get_show(show.tmdb_id, api_key=tmdb_api_key)
+        show.tmdb_data = {**(show.tmdb_data or {}), "seasons": [
+            {"season_number": s["season_number"], "episode_count": s["episode_count"], "name": s["name"]}
+            for s in data.get("seasons", [])
+        ]}
+        await db.flush()
+
+    positions: set[tuple[int, int]] = set()
+    tvdb_only: list[dict] = []
+    for ep in episodes:
+        number = ep.get("episode_number")
+        if number is None or number > body.through_episode:
+            continue
+        mapping = by_id.get(ep.get("tvdb_id")) or by_position.get((body.season_number, number))
+        if mapping:
+            positions.add((mapping.tmdb_season_number, mapping.tmdb_episode_number))
+        elif not tmdb_season_covers(show.tmdb_data, body.season_number, number):
+            tvdb_only.append(ep)
+    return positions, tvdb_only
 
 
 class SeasonWatchRequest(BaseModel):
@@ -3224,6 +3284,16 @@ async def mark_season_watched(
     if _is_tvdb_canonical(show):
         # Numbers are TVDB's own, so there is no TMDB order to map through.
         tvdb_fallback_episodes = await _fetch_tvdb_season_episodes(db, show, body.season_number, current_user.id)
+    elif (
+        _watch_order == "tvdb:official"
+        and body.through_episode is not None
+        and (body.series_tvdb_id or show.tvdb_id)
+    ):
+        positions, tvdb_fallback_episodes = await _split_tvdb_season_for_watch_through(
+            db, show, body, current_user.id, api_key,
+        )
+        target_positions = positions or None
+        canonical_seasons = sorted({season for season, _ in positions})
     elif not is_aired_order(_watch_order):
         target_positions = await canonical_pairs_for_display_season(
             db, show.tmdb_id, _watch_order, body.season_number,
@@ -3297,17 +3367,14 @@ async def mark_season_watched(
                     db.add(new_ep)
                     await db.flush()
             except IntegrityError:
-                existing_result = await db.execute(
-                    select(Media)
-                    .where(Media.tmdb_id == new_ep.tmdb_id, Media.media_type == MediaType.episode)
-                    .order_by(Media.id)
-                )
-                existing = existing_result.scalars().first()
+                existing = await _existing_episode_after_conflict(db, new_ep)
                 if not existing:
                     raise
                 new_ep = existing
             all_season_episodes.append(new_ep)
-    else:
+
+    # A watch-through across both providers needs this as well as the above.
+    if tvdb_fallback_episodes is None or target_positions is not None:
         try:
             season_payloads = await asyncio.gather(
                 *(

@@ -207,10 +207,9 @@ const seen = !!episode?.watched;
                   ratingPosterPath={episode.image_url || season?.poster_path || show?.poster_path}
                   airDate={episode.air_date}
                 />
-                {/* Only for TVDB-only shows: since #581 this page also renders TVDB-only
-                    episodes of TMDB-linked shows, and there `seriesId` is the TVDB id,
-                    which must never be sent as series_tmdb_id. */}
-                {Number(season_number) > 0 && !episode.show.tmdb_id && <WatchThroughButton seriesId={Number(id)} season={Number(season_number)} episode={Number(episode_number)} tvdbOnly={true} episodeOrder="tvdb" />}
+                {/* This page also renders TVDB-only episodes of TMDB-linked shows (#581),
+                    so `id` (the TVDB id) is only the series id when there's no TMDB one. */}
+                {Number(season_number) > 0 && <WatchThroughButton seriesId={episode.show.tmdb_id ?? Number(id)} season={Number(season_number)} episode={Number(episode_number)} tvdbOnly={!episode.show.tmdb_id} tvdbId={Number(id)} episodeOrder="tvdb" />}
               </div>
             ))}
 
