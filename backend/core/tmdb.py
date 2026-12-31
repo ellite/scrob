@@ -689,12 +689,22 @@ async def get_external_ids(tmdb_id: int, type: str, api_key: str = None) -> dict
     return await _get(f"{TMDB_BASE}/{path}/{tmdb_id}/external_ids", headers=get_headers(api_key))
 
 
-async def get_movie_watch_providers(movie_id: int, api_key: str = None) -> dict:
-    return await _get(f"{TMDB_BASE}/movie/{movie_id}/watch/providers", headers=get_headers(api_key))
+async def get_movie_watch_providers(
+    movie_id: int, api_key: str = None, cache_ttl: float | None = DEFAULT_CACHE_TTL,
+) -> dict:
+    return await _get(
+        f"{TMDB_BASE}/movie/{movie_id}/watch/providers", headers=get_headers(api_key), cache_ttl=cache_ttl,
+    )
 
 
-async def get_show_watch_providers(show_id: int, api_key: str = None) -> dict:
-    return await _get(f"{TMDB_BASE}/tv/{show_id}/watch/providers", headers=get_headers(api_key))
+async def get_show_watch_providers(
+    show_id: int, api_key: str = None, cache_ttl: float | None = DEFAULT_CACHE_TTL, season_number: int | None = None,
+) -> dict:
+    """Services often carry only some seasons, so a season has offers of its own."""
+    season = f"/season/{season_number}" if season_number is not None else ""
+    return await _get(
+        f"{TMDB_BASE}/tv/{show_id}{season}/watch/providers", headers=get_headers(api_key), cache_ttl=cache_ttl,
+    )
 
 
 async def get_watch_provider_list(kind: str, watch_region: str, api_key: str = None) -> dict:

@@ -7,6 +7,9 @@ when it still costs extra.
 """
 
 import asyncio
+import time
+
+import httpx
 
 from core import tmdb
 
@@ -21,6 +24,12 @@ RENTAL_STORES = {
     130,  # Sky Store
     192,  # YouTube (YouTube Premium is a separate entry)
 }
+
+# What a service offers changes over days, not minutes.
+_OFFERS_TTL = 12 * 3600
+# TMDB answers with every country in the world. A long list would push everything
+# else out of the shared response cache, so only the needed country is kept here.
+_offers_cache = tmdb._TTLCache(maxsize=10000)
 
 
 def _logo(provider: dict) -> str | None:
@@ -46,6 +55,33 @@ def streaming_sources(providers_data: dict, country: str, selected_ids: list[int
                     p.get("provider_id"), {"type": "streaming", "name": p.get("provider_name"), "logo": _logo(p)},
                 )
     return list(sources.values())
+
+
+async def get_offers(
+    media_type: str, tmdb_id: int, season_number: int | None, country: str, api_key: str | None,
+) -> dict:
+    """A title's watch/providers response, cut down to one country and cached.
+
+    Raises when TMDB can't be asked, so "unknown" can be told from "nowhere"."""
+    key = (media_type, tmdb_id, season_number, country)
+    cached = _offers_cache.get(key)
+    if cached and time.monotonic() < cached[0]:
+        return cached[1]
+    try:
+        if media_type == "movie":
+            data = await tmdb.get_movie_watch_providers(tmdb_id, api_key=api_key, cache_ttl=None)
+        else:
+            data = await tmdb.get_show_watch_providers(
+                tmdb_id, api_key=api_key, cache_ttl=None, season_number=season_number,
+            )
+    except httpx.HTTPStatusError as e:
+        # TMDB doesn't have the title or season (any more), and asking again won't help.
+        if e.response.status_code != 404:
+            raise
+        data = {}
+    offers = {"results": {country: (data.get("results") or {}).get(country) or {}}}
+    _offers_cache.set(key, offers, _OFFERS_TTL)
+    return offers
 
 
 async def get_services(country: str, api_key: str | None) -> list[dict]:

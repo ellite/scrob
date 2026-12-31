@@ -6,7 +6,7 @@ import re
 import urllib.parse
 import uuid
 from datetime import datetime, timezone
-from typing import Annotated, Optional
+from typing import Annotated, Literal, Optional
 
 logger = logging.getLogger(__name__)
 from pydantic import AfterValidator, BaseModel, Field
@@ -4607,6 +4607,74 @@ async def get_where_to_watch(
             pass
 
     return sources
+
+
+class AvailabilityTitle(BaseModel):
+    media_type: Literal["movie", "series"]
+    tmdb_id: int
+    season_number: int | None = None
+
+
+class AvailabilityRequest(BaseModel):
+    titles: list[AvailabilityTitle] = Field(max_length=100)
+
+
+# TMDB has no bulk lookup for offers, so every title is a request of its own.
+_AVAILABILITY_CONCURRENCY = 10
+
+
+@router.post("/availability")
+async def get_availability(
+    body: AvailabilityRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user_or_api_key),
+):
+    """Where titles stream on the user's picked services, in the order asked.
+    `available` is null for a title TMDB couldn't be asked about."""
+    profile = (await db.execute(
+        select(UserProfileData).where(UserProfileData.user_id == current_user.id)
+    )).scalar_one_or_none()
+    country = (profile.country if profile and profile.country else None) or "US"
+    selected_ids = watch_providers.selected_provider_ids(profile)
+    tmdb_key = await get_user_tmdb_key(db, current_user.id)
+    # TheTVDB's season numbers mean nothing to TMDB: ask about the whole show instead.
+    season_show_ids = {t.tmdb_id for t in body.titles if t.season_number is not None}
+    tvdb_numbered = set((await db.execute(
+        select(ShowModel.tmdb_id).where(ShowModel.tmdb_id.in_(season_show_ids), ShowModel.canonical_source == "tvdb")
+    )).scalars()) if season_show_ids else set()
+    # The lookups can take a while and need no database connection.
+    await db.rollback()
+
+    keys = [
+        (t.media_type, t.tmdb_id, None if t.media_type == "movie" or t.tmdb_id in tvdb_numbered else t.season_number)
+        for t in body.titles
+    ]
+    found: dict[tuple, list[dict] | None] = {}
+    errors: list[Exception] = []
+    sem = asyncio.Semaphore(_AVAILABILITY_CONCURRENCY)
+
+    async def look_up(key: tuple) -> None:
+        found[key] = None
+        if not check_tmdb_key(tmdb_key):
+            return
+        try:
+            async with sem:
+                offers = await watch_providers.get_offers(*key, country, tmdb_key)
+            found[key] = watch_providers.streaming_sources(offers, country, selected_ids)
+        except Exception as e:
+            errors.append(e)
+
+    # Several episodes of a season share one lookup.
+    await asyncio.gather(*(look_up(key) for key in set(keys)))
+    if errors:
+        logger.warning("Availability lookup failed for %d of %d titles, last error: %r", len(errors), len(found), errors[-1])
+    return {
+        "services_selected": bool(selected_ids),
+        "results": [
+            {"available": None if found[key] is None else bool(found[key]), "sources": found[key] or []}
+            for key in keys
+        ],
+    }
 
 
 def _srt_to_vtt(srt: str) -> str:
