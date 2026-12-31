@@ -47,6 +47,16 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    # Older releases cannot read rows with the 'silo' source (the enum value
+    # itself cannot be dropped). Titles held only through Silo leave the
+    # collection; watch history and ratings stay.
+    op.execute(
+        "DELETE FROM collections c WHERE EXISTS (SELECT 1 FROM collection_files f "
+        "WHERE f.collection_id = c.id AND f.source = 'silo') AND NOT EXISTS (SELECT 1 FROM collection_files f "
+        "WHERE f.collection_id = c.id AND f.source <> 'silo')"
+    )
+    op.execute("DELETE FROM collection_files WHERE source = 'silo'")
+    op.execute("DELETE FROM sync_jobs WHERE source = 'silo'")
     op.drop_table("silo_library_selections")
     op.execute("DELETE FROM media_server_connections WHERE type = 'silo'")
     _set_connection_types(TYPES)
