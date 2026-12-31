@@ -902,6 +902,8 @@
   ],
   "history_delete_selected_body": "Se eliminarán de tu historial de visionado. Esta acción es irreversible.",
   "history_delete_selected_failed": "Error. Volver a intentar",
+  "history_redate_selected": "Cambiar fecha",
+  "history_redate_selected_title": "Nueva fecha para las entradas seleccionadas",
   "dropped_page_title": "Abandonados",
   "dropped_summary": [
     {
