@@ -15,6 +15,20 @@
 
 Scrob syncs your libraries from **Jellyfin**, **Plex**, **Emby**, **Nuvio**, **ARVIO**, and **Stremio**, tracks your watch history, ratings, and personal lists, and can push watched activity back to connected providers - all from a clean, app-like web interface that installs as a PWA on any device.
 
+## Seerr media requests
+
+Administrators can configure Seerr in **Connections → Media Managers → Seerr**. Enter the base URL without `/api/v1` and the API key, then use **Test and retrieve** to select each Scrob user's Seerr account by name. Testing does not save settings or send a request. Saving verifies the mapped accounts. Leaving the key blank preserves the existing key. Users without a mapping cannot submit requests.
+
+Movie and TV show requests from Scrob Web and compatible clients use the mapped Seerr account, preserving Seerr permissions, quotas and approval rules. The API key remains on the server. TV requests default to all seasons; the API also accepts a season selection. TVDB-only shows are not supported by this connector. Existing services configured in Seerr, including compatible SeerrCatalog endpoints, continue to handle approved requests.
+
+Manage Seerr requests in Seerr. The Scrob Requests screen continues to display the local Radarr/Sonarr approval queue. A Seerr failure never falls back to another request service. Disable Seerr to restore the usual Radarr/Sonarr behavior. Seerr is disabled by default; the database migration only adds configuration columns. Back up the database before upgrading.
+
+## Direct SeerrCatalog requests
+
+In **Connections → Media Managers → SeerrCatalog**, enter the instance base URL and API key, then use **Test and retrieve** to select the SeerrCatalog account for each Scrob user. The key can be copied from **SeerrCatalog Settings → Connect to Scrob**. Use SeerrCatalog with the `/api/integrations/scrob/v1` integration API (Aerya/Stremio-Seerr-Catalog PR #40 or later).
+
+[SeerrCatalog](https://github.com/Aerya/Stremio-Seerr-Catalog) connects Seerr catalogs to Stremio and [Ether-Remix](https://github.com/Remix-Media/Ether-Remix). This optional Scrob destination adds whole movies or series directly to the mapped personal catalog, without Seerr approvals. Catalog membership does not guarantee stream availability. Seerr and SeerrCatalog cannot be enabled simultaneously; there is no fallback to another destination on failure. TVDB-only titles and partial-season requests are not supported.
+
 ## Table of Contents
 
 - [Features](#features)
@@ -821,3 +835,13 @@ You are free to use, modify, and distribute Scrob, provided that any derivative 
 - The author: [henrique.pt](https://henrique.pt)
 - Scrob Landingpage: [scrob.app](https://scrob.app)
 - Join the conversation: [Discord Server](https://discord.gg/anex9GUrPW)
+
+## Connecteur direct SeerrCatalog
+
+Dans **Connexions → Gestionnaires de médias → SeerrCatalog**, renseigner l'adresse de base et la clé API de SeerrCatalog. **Tester et récupérer** vérifie la connexion et charge les comptes sans modifier de réglage ni créer de demande. Associer chaque compte Scrob au compte SeerrCatalog souhaité, puis enregistrer. La clé reste sur le serveur et un champ vide conserve la valeur enregistrée pour cette adresse.
+
+SeerrCatalog est un connecteur Seerr pour Stremio et [Ether-Remix](https://github.com/Remix-Media/Ether-Remix) : [dépôt SeerrCatalog](https://github.com/Aerya/Stremio-Seerr-Catalog). Ce connecteur Scrob ajoute directement les films et séries au catalogue personnel, sans validation ni quota Seerr. SeerrCatalog continue ses vérifications de disponibilité et applique ses propres réglages de sources et d'intégration Ether-Remix. Un titre ajouté n'est pas nécessairement disponible.
+
+Une seule destination peut être activée : Seerr ou SeerrCatalog. Désactiver et enregistrer l'ancienne destination avant d'activer l'autre. Aucun repli automatique n'est effectué en cas d'erreur. L'absence d'association interdit les ajouts pour cet utilisateur. Les routes de demande communes au Web et aux clients mobiles compatibles sont utilisées ; les séries sont ajoutées comme titres entiers, sans sélection de saisons. Les séries sans identifiant TMDB sont refusées.
+
+**Compatibilité :** SeerrCatalog doit disposer de l'API `/api/integrations/scrob/v1` ; ses anciens endpoints compatibles Radarr/Sonarr ne suffisent pas. Une mise à jour des deux applications est donc nécessaire pour cette fonctionnalité. Le test signale une erreur si l'API n'est pas présente.
