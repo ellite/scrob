@@ -349,6 +349,47 @@ nav, div, a, button, input, span {
   display: none;
 }
 
+/* ── Dense horizontal poster rows on phones (#408) ─────────────────────────
+   The 10rem poster cards only fitted two-and-a-bit across a phone, so covers
+   dominated the viewport. Below sm, size each card to a third of the row
+   instead: on a 390px screen that is ~110px, putting three full covers in
+   view. The right padding shrinks to one gap so no sliver of the fourth card
+   shows: 1.5rem left + 0.75rem right + 2 x 0.75rem gaps + 3 x 10rem = 33.75rem
+   (540px). Above that the 10rem cap keeps the cards at their normal size, so
+   larger phones, tablets and desktop are unchanged. Rows that already use the
+   smaller 8rem cards (public profile) opt into --compact below. */
+@media (max-width: 639px) {
+  .media-row-dense:not(.media-row-dense--compact) {
+    padding-right: 0.75rem;
+  }
+  .media-row-dense > * {
+    width: calc((100% - 1.5rem) / 3);
+    max-width: 10rem;
+    min-width: 0;
+  }
+  .media-row-dense--compact > * {
+    max-width: 8rem;
+  }
+}
+
+/* At the dense width a card's three action buttons are ~36px wide, too narrow
+   for their word labels ("Collected"). Keep the icons and hide only the words
+   visually - the labels stay in the DOM as the buttons' accessible names.
+   Percentage labels ("100%") are short enough to keep. */
+@media (max-width: 540px) {
+  .media-row-dense [data-action] > span[data-label-kind="text"] {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+  }
+}
+
 /* ── Explicit content blur ──────────────────────────────────────────────── */
 html.blur-explicit [data-adult="true"] img {
   filter: blur(24px);
