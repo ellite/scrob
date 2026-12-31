@@ -148,6 +148,7 @@ class UserSettings(BaseModel):
     radarr_quality_profile: Optional[int] = None
     radarr_tags: Optional[list[int]] = None
     radarr_customize_on_add: Optional[bool] = None
+    request_provider: str = "arr"
     has_effective_radarr: bool = False  # read-only, user-or-global config fully set
 
     # Sonarr integration
@@ -309,6 +310,11 @@ class ArvioConnectionTestRequest(BaseModel):
 class ApiKeyTestRequest(BaseModel):
     key: SecretStr
     pin: Optional[SecretStr] = None  # TVDB subscriber PIN, ignored by other providers
+
+
+class SeerrConnectionTestRequest(BaseModel):
+    url: str
+    token: Optional[SecretStr] = None
 
 
 class ServiceConnectionTestRequest(BaseModel):
@@ -563,6 +569,12 @@ class PublicProfileResponse(BaseModel):
 
 
 class GlobalSettings(BaseModel):
+    seerr_enabled: bool = False
+    seerr_url: Optional[str] = None
+    # Write-only: existing credentials never go back to web/mobile clients.
+    seerr_token: Optional[str] = Field(default=None, exclude=True, max_length=500)
+    seerr_users: Optional[dict[str, int]] = None
+
     tmdb_api_key           : Optional[str] = None
     mdblist_api_key        : Optional[str] = None
     tvdb_api_key           : Optional[str] = None
