@@ -5,10 +5,11 @@ import math
 import re
 import urllib.parse
 import uuid
+from datetime import datetime, timezone
 from typing import Annotated, Optional
 
 logger = logging.getLogger(__name__)
-from pydantic import BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field
 from fastapi import APIRouter, Depends, Query, HTTPException, Request
 from fastapi.responses import StreamingResponse, Response
 from starlette.background import BackgroundTask
@@ -2623,6 +2624,21 @@ from sqlalchemy import delete as sa_delete
 from pydantic import BaseModel as PydanticModel
 
 
+def _collected_at_utc(value: datetime) -> datetime:
+    """Collection.added_at is naive UTC; a date without an offset is taken as UTC."""
+    try:
+        if value.tzinfo is not None:
+            value = value.astimezone(timezone.utc).replace(tzinfo=None)
+    except OverflowError:
+        raise ValueError("collected_at is out of range")
+    if value.year == 1:  # .NET's empty date, not a real one
+        raise ValueError("collected_at is out of range")
+    return value
+
+
+CollectedAt = Annotated[datetime, AfterValidator(_collected_at_utc)]
+
+
 class CollectRequest(PydanticModel):
     # Any one of media_id / tmdb_id / tvdb_id identifies the item (a
     # TVDB-only episode has no tmdb_id - see core/identity.py). Creating a
@@ -2635,12 +2651,14 @@ class CollectRequest(PydanticModel):
     series_tmdb_id: Optional[int] = None
     season_number: Optional[int] = None
     episode_number: Optional[int] = None
+    collected_at: Optional[CollectedAt] = None  # omitted or null = now; an item already collected keeps its date
 
 
 class CollectSeasonRequest(PydanticModel):
     series_tmdb_id: int
     season_number: int
     episode_order: Optional[str] = None
+    collected_at: Optional[CollectedAt] = None  # as on CollectRequest, for every episode added
 
 
 def _enrich_movie_list(results: list[dict], library_ids: set[int]) -> list[dict]:
@@ -3362,7 +3380,9 @@ async def manually_collect(
         return {"status": "ok", "message": "Already in collection"}
 
     from sqlalchemy.dialects.postgresql import insert as pg_insert
-    coll_stmt = pg_insert(Collection).values(user_id=current_user.id, media_id=media.id)
+    coll_stmt = pg_insert(Collection).values(
+        user_id=current_user.id, media_id=media.id, added_at=body.collected_at or func.now(),
+    )
     coll_stmt = coll_stmt.on_conflict_do_nothing(constraint="uq_collection_user_media")
     result = await db.execute(coll_stmt)
     await db.flush()
@@ -3614,12 +3634,16 @@ async def _resolve_season_episodes_from_tvdb(
     return result
 
 
-async def _collect_episodes(db: AsyncSession, user_id: int, episodes: list) -> int:
+async def _collect_episodes(
+    db: AsyncSession, user_id: int, episodes: list, collected_at: datetime | None = None,
+) -> int:
     """Insert Collection + CollectionFile(manual) for each episode, skipping existing ones."""
     from sqlalchemy.dialects.postgresql import insert as pg_insert
     added = 0
     for ep in episodes:
-        coll_stmt = pg_insert(Collection).values(user_id=user_id, media_id=ep.id)
+        coll_stmt = pg_insert(Collection).values(
+            user_id=user_id, media_id=ep.id, added_at=collected_at or func.now(),
+        )
         coll_stmt = coll_stmt.on_conflict_do_nothing(constraint="uq_collection_user_media")
         await db.execute(coll_stmt)
         await db.flush()
@@ -3747,7 +3771,7 @@ async def collect_season(
     if not episodes:
         return {"status": "ok", "count": 0}
 
-    added = await _collect_episodes(db, current_user.id, episodes)
+    added = await _collect_episodes(db, current_user.id, episodes, body.collected_at)
     await db.commit()
     await _push_collection_change(
         db,
@@ -3817,7 +3841,7 @@ async def collect_show(
     collected_media_ids: set[int] = set()
     for sn in season_numbers:
         episodes = await _resolve_season_episodes(db, show, body.tmdb_id, sn, tmdb_key)
-        total_added += await _collect_episodes(db, current_user.id, episodes)
+        total_added += await _collect_episodes(db, current_user.id, episodes, body.collected_at)
         collected_media_ids.update(episode.id for episode in episodes)
 
     # Seasons TVDB has but TMDB doesn't (see #101) — only reachable once this
@@ -3842,7 +3866,7 @@ async def collect_show(
                 ]
                 for sn in tvdb_only_seasons:
                     episodes = await _resolve_season_episodes_from_tvdb(db, show, show.tvdb_id, sn, tvdb_key, language=tvdb_lang)
-                    total_added += await _collect_episodes(db, current_user.id, episodes)
+                    total_added += await _collect_episodes(db, current_user.id, episodes, body.collected_at)
                     collected_media_ids.update(episode.id for episode in episodes)
 
     await db.commit()
