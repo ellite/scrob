@@ -38,6 +38,7 @@ export const WATCH_SOURCE_LABELS: Record<string, string> = {
   nuvio: "Nuvio",
   arvio: "Arvio",
   stremio: "Stremio",
+  silo: "Silo",
   trakt: "Trakt",
   simkl: "Simkl",
   mdblist: "MDBList",
