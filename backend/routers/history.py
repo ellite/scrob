@@ -1427,13 +1427,29 @@ def _season_episode_count(show: Media | None, season_number: int | None) -> int 
     return None
 
 
+def _season_is_over(show, season_number: int, today: date) -> bool:
+    """True only with proof that no more episodes can join this season: the show
+    has ended, or a later season has started. A running season's episode_count
+    may cover just the episodes listed so far, above all on TheTVDB."""
+    if show is None:
+        return False
+    if show.status in FINAL_STATUSES:
+        return True
+    data = show.tmdb_data or {}
+    for season in data.get("seasons") or []:
+        air_date = season.get("air_date")
+        if (season.get("season_number") or 0) > season_number and air_date and air_date <= today.isoformat():
+            return True
+    # A TheTVDB snapshot can still carry TMDB's airing data, numbered differently.
+    if data.get("source") == "tvdb":
+        return False
+    return ((data.get("last_episode_to_air") or {}).get("season_number") or 0) > season_number
+
+
 def _next_up_label_for(media: Media) -> str | None:
-    """_next_up_label for one Next Up episode, corrected with the show's own
-    airing data (#195). TMDB lists only the aired episodes of some running
-    seasons (talk, daily, reality, anime), so the season's episode_count can
-    equal the last aired episode week after week. last_episode_to_air.episode_type
-    is the authoritative signal when present; next_episode_to_air proves the
-    season goes on. Reads only the stored tmdb_data (no extra call).
+    """_next_up_label for one Next Up episode, showing a finale only when it is
+    certain (#195): TMDB marks the episode as one, or its season is over and it
+    is the season's last. Reads only stored data (no extra call).
     """
     season, episode = media.season_number, media.episode_number
     if not season or not episode:
@@ -1442,17 +1458,18 @@ def _next_up_label_for(media: Media) -> str | None:
     if label == "new_season":
         return label
     data = (media.show.tmdb_data or {}) if media.show else {}
-    last = data.get("last_episode_to_air") or {}
-    if last.get("season_number") == season and last.get("episode_number") == episode:
-        episode_type = last.get("episode_type")
-        if episode_type == "finale":
-            return "season_finale"
-        if episode_type:
+    if data.get("source") != "tvdb":
+        last = data.get("last_episode_to_air") or {}
+        if last.get("season_number") == season and last.get("episode_number") == episode:
+            episode_type = last.get("episode_type")
+            if episode_type == "finale":
+                return "season_finale"
+            if episode_type:
+                return None
+        nxt = data.get("next_episode_to_air") or {}
+        if nxt.get("season_number") == season and (nxt.get("episode_number") or 0) > episode:
             return None
-    nxt = data.get("next_episode_to_air") or {}
-    if nxt.get("season_number") == season and (nxt.get("episode_number") or 0) > episode:
-        return None
-    return label
+    return label if label and _season_is_over(media.show, season, date.today()) else None
 
 
 def _clear_label_for_custom_order(items: list[dict]) -> None:

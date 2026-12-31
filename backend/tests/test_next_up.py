@@ -936,8 +936,9 @@ class NextUpLabelTests(unittest.TestCase):
         self.assertIsNone(_season_episode_count(SimpleNamespace(tmdb_data=None), 1))
 
 
-def _media(season, episode, tmdb_data):
-    return SimpleNamespace(season_number=season, episode_number=episode, show=SimpleNamespace(tmdb_data=tmdb_data))
+def _media(season, episode, tmdb_data, status="Ended"):
+    show = SimpleNamespace(tmdb_data=tmdb_data, status=status)
+    return SimpleNamespace(season_number=season, episode_number=episode, show=show)
 
 
 class NextUpLabelForTests(unittest.TestCase):
@@ -945,6 +946,29 @@ class NextUpLabelForTests(unittest.TestCase):
     episode_count only covers the aired episodes."""
 
     SEASONS = [{"season_number": 1, "episode_count": 10}]
+
+    def test_running_season_is_not_a_finale_on_the_count_alone(self):
+        for data in (
+            {"seasons": self.SEASONS},
+            {"seasons": self.SEASONS, "source": "tvdb"},
+            # An announced later season proves nothing until it starts.
+            {"seasons": self.SEASONS + [{"season_number": 2, "air_date": "2999-01-01"}]},
+            {"seasons": self.SEASONS + [{"season_number": 2, "air_date": None}]},
+        ):
+            self.assertIsNone(_next_up_label_for(_media(1, 10, data, status="Returning Series")), data)
+
+    def test_finale_once_a_later_season_has_started(self):
+        for data in (
+            {"seasons": self.SEASONS + [{"season_number": 2, "air_date": "2020-01-01"}]},
+            {"seasons": self.SEASONS + [{"season_number": 2, "air_date": "2020-01-01"}], "source": "tvdb"},
+            {"seasons": self.SEASONS, "last_episode_to_air": {"season_number": 2, "episode_number": 1}},
+        ):
+            self.assertEqual(_next_up_label_for(_media(1, 10, data, status="Returning Series")), "season_finale", data)
+
+    def test_tvdb_snapshot_ignores_leftover_tmdb_airing_data(self):
+        data = {"seasons": self.SEASONS, "source": "tvdb", "last_episode_to_air":
+                {"season_number": 1, "episode_number": 10, "episode_type": "finale"}}
+        self.assertIsNone(_next_up_label_for(_media(1, 10, data, status="Continuing")))
 
     def test_plain_finale_by_count(self):
         self.assertEqual(_next_up_label_for(_media(1, 10, {"seasons": self.SEASONS})), "season_finale")
