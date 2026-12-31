@@ -4290,6 +4290,7 @@ async def refresh_technical_data(db: AsyncSession, media_ids: list[int], user_id
     import core.plex as plex_client
     import core.jellyfin as jellyfin_client
     import core.emby as emby_client
+    import core.silo as silo_client
     from models.show import Show as ShowModel
 
     # Load all connections for this user, grouped by type
@@ -4347,6 +4348,11 @@ async def refresh_technical_data(db: AsyncSession, media_ids: list[int], user_id
                 quality = client_mod.extract_quality(item.get("MediaStreams", []))
                 if not quality.get("file_path") and item.get("Path"):
                     quality["file_path"] = item["Path"]
+
+        elif cf.source == CollectionSource.silo and conn and cf.source_id:
+            item = await silo_client.get_item(conn.url, conn.token, cf.source_id, user_id=conn.server_user_id)
+            if item:
+                quality = item["Quality"]
 
         elif cf.source == CollectionSource.manual and media.tmdb_id:
             # Try to find the item across all connections by TMDB metadata

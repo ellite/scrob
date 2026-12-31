@@ -37,6 +37,7 @@ from models.users import User
 import core.plex as plex_client
 import core.jellyfin as jellyfin_client
 import core.emby as emby_client
+import core.silo as silo_client
 import core.trakt as trakt_client
 import core.tvdb as tvdb_client
 import core.nuvio as nuvio_client
@@ -147,6 +148,13 @@ async def _push_watch_state(
                         tasks.append((label, emby_client.mark_watched(conn.url, conn.token, conn.server_user_id, coll_file.source_id, played_at=resolved_watched_at.get(coll_media_id))))
                     else:
                         tasks.append((label, emby_client.mark_unwatched(conn.url, conn.token, conn.server_user_id, coll_file.source_id)))
+                elif coll_file.source == CollectionSource.silo:
+                    label = f"silo connection {conn.id}"
+                    if watched:
+                        mark_pushed_watched(user_id, coll_media_id)
+                        tasks.append((label, silo_client.mark_watched(conn.url, conn.token, conn.server_user_id, coll_file.source_id)))
+                    else:
+                        tasks.append((label, silo_client.mark_unwatched(conn.url, conn.token, conn.server_user_id, coll_file.source_id)))
 
     push_simkl = settings and settings.simkl_push_watched and settings.simkl_access_token
     if push_simkl and settings.simkl_client_id:
