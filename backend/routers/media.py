@@ -3266,7 +3266,7 @@ async def recommended(
 async def manually_collect(
     body: CollectRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user_or_api_key),
 ):
     """Manually add a movie to the user's collection."""
     tmdb_key = await get_user_tmdb_key(db, current_user.id)
@@ -3429,7 +3429,7 @@ async def _push_collection_change(
 @router.delete("/collect/all")
 async def clear_collection(
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user_or_api_key),
 ):
     media_ids_q = await db.execute(
         select(Collection.media_id).where(Collection.user_id == current_user.id)
@@ -3462,7 +3462,7 @@ async def manually_uncollect(
     media_id: int | None = Query(None, alias="id"),
     media_type: MediaType = Query(...),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user_or_api_key),
 ):
     """Remove a manually-added item from the user's collection."""
     if not (tmdb_id or tvdb_id or media_id):
@@ -3673,7 +3673,7 @@ async def _collect_episodes(
 async def collect_season(
     body: CollectSeasonRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user_or_api_key),
 ):
     """Manually add all episodes in a season to the user's collection."""
     from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -3786,7 +3786,7 @@ async def collect_season(
 async def collect_show(
     body: CollectRequest,
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user_or_api_key),
 ):
     """Manually collect all aired seasons/episodes for a show."""
     tmdb_key = await get_user_tmdb_key(db, current_user.id)
@@ -3878,7 +3878,7 @@ async def collect_show(
 async def uncollect_show(
     tmdb_id: int = Query(...),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user_or_api_key),
 ):
     """Remove all collection entries for every episode in a show."""
     show_q = await db.execute(select(ShowModel).where(ShowModel.tmdb_id == tmdb_id))
@@ -3911,7 +3911,7 @@ async def uncollect_season(
     season_number: int = Query(...),
     episode_order: Optional[str] = Query(None),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_user_or_api_key),
 ):
     """Remove all collection entries for all episodes in a season."""
     from models.show import Show as ShowModel

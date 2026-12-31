@@ -19,7 +19,7 @@ from sqlalchemy.pool import StaticPool
 
 from core.timeutil import utcnow
 from db import get_db
-from dependencies import get_current_user
+from dependencies import get_current_user_or_api_key
 from models.base import MediaType
 from models.collection import Collection
 from models.media import Media
@@ -78,7 +78,7 @@ class CollectedAtTests(unittest.IsolatedAsyncioTestCase):
                 yield db
 
         app.dependency_overrides[get_db] = _override_db
-        app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(id=1)
+        app.dependency_overrides[get_current_user_or_api_key] = lambda: SimpleNamespace(id=1)
         self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
         self.addAsyncCleanup(self.client.aclose)
 
