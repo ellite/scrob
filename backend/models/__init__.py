@@ -14,7 +14,7 @@ from .events import WatchEvent
 from .ratings import Rating
 from .lists import List, ListItem, ListItemRemoval
 from .sync import SyncJob, SyncStatus
-from .library_selections import JellyfinLibrarySelection, EmbyLibrarySelection, PlexLibrarySelection
+from .library_selections import JellyfinLibrarySelection, EmbyLibrarySelection, PlexLibrarySelection, SiloLibrarySelection
 from .playback_session import PlaybackSession
 from .playback_progress import PlaybackProgress
 from .follows import Follow
@@ -53,7 +53,7 @@ __all__ = [
     "Rating",
     "List", "ListItem", "ListItemRemoval",
     "SyncJob", "SyncStatus",
-    "JellyfinLibrarySelection", "EmbyLibrarySelection", "PlexLibrarySelection",
+    "JellyfinLibrarySelection", "EmbyLibrarySelection", "PlexLibrarySelection", "SiloLibrarySelection",
     "PlaybackSession",
     "PlaybackProgress",
     "Follow",

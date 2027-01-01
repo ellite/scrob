@@ -6,7 +6,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, delete, func
+from sqlalchemy import select, delete, func, or_
 from sqlalchemy.exc import IntegrityError, InvalidRequestError
 from sqlalchemy.orm.exc import StaleDataError
 
@@ -409,6 +409,29 @@ async def _get_connection_by_id(db: AsyncSession, user_id: int, connection_id: i
     return result.scalar_one_or_none()
 
 
+async def _plex_sender_connection_id(db: AsyncSession, user_id: int, payload: dict) -> int | None:
+    """Which of the user's Plex connections sent this webhook.
+
+    Rating keys are only unique within one server. Returns None when the
+    sender can't be told apart, and 0 when it is none of the connections.
+    """
+    result = await db.execute(
+        select(MediaServerConnection.id, MediaServerConnection.plex_machine_identifier).where(
+            MediaServerConnection.user_id == user_id,
+            MediaServerConnection.type == "plex",
+        )
+    )
+    connections = result.all()
+    uuid = (payload.get("Server") or {}).get("uuid")
+    if uuid:
+        for conn_id, identifier in connections:
+            if identifier == uuid:
+                return conn_id
+        if connections and all(identifier for _, identifier in connections):
+            return 0
+    return connections[0][0] if len(connections) == 1 else None
+
+
 async def _get_scrobble_connection_by_id(db: AsyncSession, user_id: int, connection_id: int) -> ScrobbleConnection | None:
     result = await db.execute(
         select(ScrobbleConnection).where(
@@ -624,7 +647,35 @@ async def _get_or_open_session(
         if not existing:
             raise
         return existing
+    await _close_superseded_sessions(db, session_key, source, user_id, media_id)
     return session
+
+
+async def _close_superseded_sessions(
+    db: AsyncSession,
+    session_key: str,
+    source: str,
+    user_id: int,
+    media_id: int,
+) -> None:
+    """A new session replaces any older one for the same title from the same
+    source, which a player that never sent its stop leaves behind (#655).
+
+    Limited to keys of the same kind ("jellyfin:1:" and "jellyfin:scrobble:1:"
+    stay apart): _duplicated_by_full_connection relies on the full connection's
+    session surviving its scrobble-only twin (#312).
+    """
+    parts = session_key.split(":")
+    prefix = ":".join(parts[:3 if parts[1:2] == ["scrobble"] else 2]) + ":"
+    await db.execute(
+        delete(PlaybackSession).where(
+            PlaybackSession.user_id == user_id,
+            PlaybackSession.media_id == media_id,
+            PlaybackSession.source == source,
+            PlaybackSession.session_key != session_key,
+            PlaybackSession.session_key.startswith(prefix, autoescape=True),
+        )
+    )
 
 
 async def _push_stop_progress(db: AsyncSession, user_id: int, media_ids: list[int]) -> None:
@@ -884,6 +935,18 @@ async def _handle_unwatch_toggle(db: AsyncSession, user_id: int, media: Media) -
 
 # ── Jellyfin ───────────────────────────────────────────────────────────────────
 
+def _payload_user(payload: dict) -> dict:
+    """The top-level "User" object of a webhook payload, else {}.
+
+    Emby's Webhooks plugin names the user only there ("User": {"Name", "Id"});
+    its Session carries no UserId. Without reading it the other-user check
+    (#405) never fired for Emby, and every household member's plays landed on
+    the connection's account. Only a fallback - an explicit UserId/UserName
+    (Jellyfin) keeps priority."""
+    user = payload.get("User")
+    return user if isinstance(user, dict) else {}
+
+
 def parse_jellyfin_payload(payload: dict) -> dict | None:
     # Emby doesn't send NotificationType at all - its webhooks report the event
     # under "Event" (dotted, lowercase names like "playback.stop"), which the
@@ -947,8 +1010,8 @@ def parse_jellyfin_payload(payload: dict) -> dict | None:
             "runtime_ticks": runtime_ticks or None,
             "is_paused": bool(play_state.get("IsPaused", False)),
             "session_id": session.get("Id") or session.get("PlaySessionId"),
-            "username": session.get("UserName") or payload.get("NotificationUsername", ""),
-            "server_user_id": session.get("UserId") or payload.get("UserId"),
+            "username": session.get("UserName") or payload.get("NotificationUsername") or _payload_user(payload).get("Name") or "",
+            "server_user_id": session.get("UserId") or payload.get("UserId") or _payload_user(payload).get("Id"),
             "quality": quality,
             # Authoritative "finished the item" signal for a stop event - trusted
             # over the computed position ratio above, which the auto-play race
@@ -999,8 +1062,8 @@ def parse_jellyfin_payload(payload: dict) -> dict | None:
         "runtime_ticks": runtime_ticks or None,
         "is_paused": bool(payload.get("IsPaused", False)),
         "session_id": payload.get("PlaySessionId") or payload.get("DeviceId"),
-        "username": payload.get("UserName") or payload.get("NotificationUsername", ""),
-        "server_user_id": payload.get("UserId"),
+        "username": payload.get("UserName") or payload.get("NotificationUsername") or _payload_user(payload).get("Name") or "",
+        "server_user_id": payload.get("UserId") or _payload_user(payload).get("Id"),
         "quality": {},
         # Only present on UserDataSaved events (manual watched/unwatched toggle,
         # rating change, favorite, etc. all raise this same notification type).
@@ -2169,6 +2232,20 @@ async def emby_webhook_connection(
 
 # ── Plex ───────────────────────────────────────────────────────────────────────
 
+async def _plex_section_excluded(db: AsyncSession, conn, data: dict) -> bool:
+    """True when the connection has explicit "Libraries to sync" selected and the
+    event's library section is not one of them. No selection means every library
+    is allowed, and an event without a section id cannot be judged (#631)."""
+    section_id = data.get("library_section_id")
+    if not section_id or conn is None:
+        return False
+    sel_result = await db.execute(
+        select(PlexLibrarySelection).where(PlexLibrarySelection.connection_id == conn.id)
+    )
+    selected_keys = {row.library_key for row in sel_result.scalars().all()}
+    return bool(selected_keys) and str(section_id) not in selected_keys
+
+
 def parse_plex_payload(payload: dict) -> dict | None:
     event = payload.get("event", "")
     metadata = payload.get("Metadata") or {}
@@ -2648,7 +2725,7 @@ async def find_or_create_media_plex(
     # This works even after season remaps where show_id/season_number no longer
     # match what Plex reports in the webhook payload.
     if data.get("plex_rating_key"):
-        cf_result = await db.execute(
+        query = (
             select(Media)
             .join(Collection, Collection.media_id == Media.id)
             .join(CollectionFile, CollectionFile.collection_id == Collection.id)
@@ -2657,9 +2734,18 @@ async def find_or_create_media_plex(
                 CollectionFile.source_id == data["plex_rating_key"],
             )
         )
-        media = cf_result.scalars().first()
-        if media:
-            return media
+        if user_id is not None:
+            query = query.where(Collection.user_id == user_id)
+        sender = data.get("plex_connection_id")
+        if sender is not None:
+            # Some files store no connection; the sender's own come first.
+            query = query.where(
+                or_(CollectionFile.connection_id == sender, CollectionFile.connection_id.is_(None))
+            ).order_by(CollectionFile.connection_id.is_(None))
+        matches = (await db.execute(query)).scalars().all()
+        # With the server unknown, two different items under one key is a guess.
+        if matches and (sender is not None or len({m.id for m in matches}) == 1):
+            return matches[0]
 
     series_tmdb_id: Optional[int] = int(data["grandparent_tmdb_id"]) if data.get("grandparent_tmdb_id") else None
 
@@ -2906,10 +2992,21 @@ async def _handle_plex_webhook(request: Request, db: AsyncSession, api_key: str,
     if not data:
         return {"status": "ignored"}
 
-    if connection_id is not None:
+    # Plex webhooks belong to the account, so any URL can receive any server.
+    sender = await _plex_sender_connection_id(db, user.id, payload)
+    conn = None
+    if sender:
+        conn = await _get_connection_by_id(db, user.id, sender)
+    if conn is None and connection_id is not None:
         conn = await _get_connection_by_id(db, user.id, connection_id)
-    else:
+    elif conn is None:
         conn = await _get_oldest_connection(db, user.id, "plex")
+    data["plex_connection_id"] = connection_id if sender is None else sender
+    # ``conn`` supplies this webhook's settings even when the sending server is
+    # none of the connections. ``server`` is for asking that server about the
+    # payload's rating keys and attributing files to it, so it is dropped then:
+    # the same key on another server is a different title (#669).
+    server = None if sender == 0 else conn
     # "Ignore unmatched items" on the connection (#551, #252).
     data["skip_unmatched"] = bool(conn and conn.ignore_unmatched)
 
@@ -2926,12 +3023,17 @@ async def _handle_plex_webhook(request: Request, db: AsyncSession, api_key: str,
 
     session_key = f"plex:{user.id}:{data['session_key']}"
 
+    # Playback, watched and rating events honour "Libraries to sync" the same
+    # way library.new/library.update do (#631).
+    if event.startswith("media.") and await _plex_section_excluded(db, conn, data):
+        return {"status": "ignored", "reason": f"library section {data.get('library_section_id')} not in sync selection"}
+
     if event in ("media.play", "media.resume", "media.pause", "media.stop", "media.scrobble", "media.rate"):
         if _is_duplicate_webhook_delivery(f"{session_key}:{event}"):
             return {"status": "ignored", "reason": "duplicate webhook delivery"}
 
     if event in ("media.play", "media.resume", "media.pause", "media.stop", "media.scrobble"):
-        media = await find_or_create_media_plex(data, db, api_key=tmdb_key, conn=conn, user_id=user.id)
+        media = await find_or_create_media_plex(data, db, api_key=tmdb_key, conn=server, user_id=user.id)
         if media is None:
             return _unidentified_response(data)
 
@@ -2940,11 +3042,11 @@ async def _handle_plex_webhook(request: Request, db: AsyncSession, api_key: str,
             session = await _get_or_open_session(db, session_key, "plex", user.id, media.id)
             session.state = "playing"
             session.updated_at = utcnow()
-            resolved_percent, resolved_seconds = await _resolve_plex_progress(data, conn)
+            resolved_percent, resolved_seconds = await _resolve_plex_progress(data, server)
             if resolved_percent > 0:
                 session.progress_percent = resolved_percent
                 session.progress_seconds = resolved_seconds
-            await _backfill_plex_runtime(db, media, data, conn, tmdb_key)
+            await _backfill_plex_runtime(db, media, data, server, tmdb_key)
             await _backfill_credits_stingers(db, media, tmdb_key)
             await db.commit()
         await _maybe_trakt_scrobble(settings, media, "start", data["progress_percent"], db=db)
@@ -2953,7 +3055,7 @@ async def _handle_plex_webhook(request: Request, db: AsyncSession, api_key: str,
         await _maybe_bingebase_scrobble(settings, media, "start", data["progress_percent"], db=db)
 
     elif event == "media.resume":
-        media = await find_or_create_media_plex(data, db, api_key=tmdb_key, conn=conn, user_id=user.id)
+        media = await find_or_create_media_plex(data, db, api_key=tmdb_key, conn=server, user_id=user.id)
         if media is None:
             return _unidentified_response(data)
         if not conn or conn.sync_playback:
@@ -2962,12 +3064,12 @@ async def _handle_plex_webhook(request: Request, db: AsyncSession, api_key: str,
             # Same resolution as media.play above - Plex can fire this before
             # the player has reported its actual seek position, so a 0 here
             # is often stale rather than a real "back to the start" resume.
-            resolved_percent, resolved_seconds = await _resolve_plex_progress(data, conn)
+            resolved_percent, resolved_seconds = await _resolve_plex_progress(data, server)
             if resolved_percent > 0:
                 session.progress_percent = resolved_percent
                 session.progress_seconds = resolved_seconds
             session.updated_at = utcnow()
-            await _backfill_plex_runtime(db, media, data, conn, tmdb_key)
+            await _backfill_plex_runtime(db, media, data, server, tmdb_key)
             await _backfill_credits_stingers(db, media, tmdb_key)
             await db.commit()
         await _maybe_trakt_scrobble(settings, media, "start", data["progress_percent"], db=db)
@@ -2986,7 +3088,7 @@ async def _handle_plex_webhook(request: Request, db: AsyncSession, api_key: str,
                 session.progress_percent = data["progress_percent"]
                 session.progress_seconds = data["progress_seconds"]
                 session.updated_at = utcnow()
-                await _backfill_plex_runtime(db, media, data, conn, tmdb_key)
+                await _backfill_plex_runtime(db, media, data, server, tmdb_key)
                 await _backfill_credits_stingers(db, media, tmdb_key)
                 await db.commit()
         await _maybe_trakt_scrobble(settings, media, "pause", data["progress_percent"], db=db)
@@ -2995,14 +3097,14 @@ async def _handle_plex_webhook(request: Request, db: AsyncSession, api_key: str,
 
     elif event == "media.stop":
         session = await _close_session(db, session_key)
-        progress_percent, progress_seconds = await _resolve_plex_progress(data, conn)
+        progress_percent, progress_seconds = await _resolve_plex_progress(data, server)
         if progress_percent <= 0:
             progress_percent = session.progress_percent if session else 0.0
             progress_seconds = session.progress_seconds if session else 0
         if not conn or conn.sync_playback:
             media_id = session.media_id if session else None
             if media_id is None:
-                fallback = await find_or_create_media_plex(data, db, api_key=tmdb_key, conn=conn, user_id=user.id)
+                fallback = await find_or_create_media_plex(data, db, api_key=tmdb_key, conn=server, user_id=user.id)
                 media_id = fallback.id if fallback else None
             if media_id and (not conn or conn.sync_watched) and progress_percent > 0.05:
                 await _write_watch_event(
@@ -3012,7 +3114,7 @@ async def _handle_plex_webhook(request: Request, db: AsyncSession, api_key: str,
                     window_minutes,
                     source="plex",
                 )
-            await _backfill_plex_runtime(db, media, data, conn, tmdb_key)
+            await _backfill_plex_runtime(db, media, data, server, tmdb_key)
             await _backfill_credits_stingers(db, media, tmdb_key)
             await db.commit()
         await _maybe_trakt_scrobble(settings, media, "stop", progress_percent, db=db)
@@ -3024,14 +3126,14 @@ async def _handle_plex_webhook(request: Request, db: AsyncSession, api_key: str,
     elif event == "media.scrobble":
         await _close_session(db, session_key)
         if not conn or conn.sync_watched:
-            media = await find_or_create_media_plex(data, db, api_key=tmdb_key, conn=conn, user_id=user.id)
+            media = await find_or_create_media_plex(data, db, api_key=tmdb_key, conn=server, user_id=user.id)
             if media:
                 await _write_watch_event(db, user.id, media.id, 1.0, data["progress_seconds"], True, window_minutes, source="plex")
             await db.commit()
 
     elif event == "media.rate":
         if not conn or conn.sync_ratings:
-            media = await find_or_create_media_plex(data, db, api_key=tmdb_key, conn=conn, user_id=user.id)
+            media = await find_or_create_media_plex(data, db, api_key=tmdb_key, conn=server, user_id=user.id)
             rating_value = data.get("rating")
 
             existing = await db.execute(
@@ -3070,15 +3172,15 @@ async def _handle_plex_webhook(request: Request, db: AsyncSession, api_key: str,
 
             plex_media_type = 1 if data["media_type"] == "movie" else 4
             recent_items: list = []
-            if section_id and conn:
+            if section_id and server:
                 recent_items = await plex_client.get_recently_added(
-                    conn.url, conn.token, section_id, plex_media_type
+                    server.url, server.token, section_id, plex_media_type
                 )
 
             payload_key = data.get("plex_rating_key")
             recent_keys = {str(it.get("ratingKey")) for it in recent_items}
             if payload_key:
-                payload_item = await plex_client.get_item(conn.url, conn.token, payload_key) if conn else None
+                payload_item = await plex_client.get_item(server.url, server.token, payload_key) if server else None
                 if payload_item:
                     # Always prefer the individually-fetched item — bulk recentlyAdded
                     # omits Part.Stream data so audio/subtitle languages would be empty.
@@ -3120,39 +3222,40 @@ async def _handle_plex_webhook(request: Request, db: AsyncSession, api_key: str,
                     item_data["grandparent_tvdb_id"] = plex_client.extract_tvdb_id(grandparent_guids)
                     item_data["grandparent_imdb_id"] = plex_client.extract_imdb_id(grandparent_guids)
                     item_data["skip_unmatched"] = data.get("skip_unmatched", False)
+                    item_data["plex_connection_id"] = server.id if server else None
 
                     try:
                         item_media = await find_or_create_media_plex(
-                            item_data, db, api_key=tmdb_key, conn=conn, user_id=user.id
+                            item_data, db, api_key=tmdb_key, conn=server, user_id=user.id
                         )
                         if item_media:
                             created_file = await _ensure_collection_entry(
                                 db, user.id, item_media.id, CollectionSource.plex,
                                 item_rating_key, item_quality,
-                                connection_id=conn.id if conn else None,
+                                connection_id=server.id if server else None,
                             )
                             if created_file:
                                 new_plex_items.append((item_rating_key, item_media))
                     except Exception as e:
                         print(f"  library.new batch: failed to process item {item_rating_key}: {e}")
             else:
-                media = await find_or_create_media_plex(data, db, api_key=tmdb_key, conn=conn, user_id=user.id)
+                media = await find_or_create_media_plex(data, db, api_key=tmdb_key, conn=server, user_id=user.id)
                 quality = data.get("quality") or {}
-                if (not quality.get("resolution") or not quality.get("audio_languages")) and conn:
-                    item = await plex_client.get_item(conn.url, conn.token, data["plex_rating_key"])
+                if (not quality.get("resolution") or not quality.get("audio_languages")) and server:
+                    item = await plex_client.get_item(server.url, server.token, data["plex_rating_key"])
                     if item:
                         quality = plex_client.extract_quality(item.get("Media", []))
                 if media:
                     created_file = await _ensure_collection_entry(
                         db, user.id, media.id, CollectionSource.plex, data["plex_rating_key"], quality,
-                        connection_id=conn.id if conn else None,
+                        connection_id=server.id if server else None,
                     )
                     if created_file:
                         new_plex_items.append((data["plex_rating_key"], media))
             await db.commit()
             for rating_key, new_media in new_plex_items:
                 try:
-                    await _push_watched_for_new_item(db, user.id, conn, rating_key, [new_media])
+                    await _push_watched_for_new_item(db, user.id, server, rating_key, [new_media])
                 except Exception as e:
                     print(f"  library.new: watched push-back failed for {rating_key}: {e}")
 
@@ -3167,17 +3270,21 @@ async def _handle_plex_webhook(request: Request, db: AsyncSession, api_key: str,
                 if selected_keys and section_id not in selected_keys:
                     return {"status": "ignored", "reason": f"library section {section_id} not in sync selection"}
 
-            media = await find_or_create_media_plex(data, db, api_key=tmdb_key, conn=conn, user_id=user.id)
+            media = await find_or_create_media_plex(data, db, api_key=tmdb_key, conn=server, user_id=user.id)
             if media is None:
                 return _unidentified_response(data, "could not identify media")
 
             quality = data.get("quality") or {}
-            if (not quality.get("resolution") or not quality.get("audio_languages")) and conn:
+            if (not quality.get("resolution") or not quality.get("audio_languages")) and server:
                 import core.plex as plex_client
-                item = await plex_client.get_item(conn.url, conn.token, data["plex_rating_key"])
+                item = await plex_client.get_item(server.url, server.token, data["plex_rating_key"])
                 if item:
                     quality = plex_client.extract_quality(item.get("Media", []))
 
+            # Only the sending server's files can be replaced by this key.
+            same_server = CollectionFile.connection_id.is_(None)
+            if data.get("plex_connection_id"):
+                same_server = or_(same_server, CollectionFile.connection_id == data["plex_connection_id"])
             old_files_result = await db.execute(
                 select(CollectionFile)
                 .join(Collection)
@@ -3186,6 +3293,7 @@ async def _handle_plex_webhook(request: Request, db: AsyncSession, api_key: str,
                     CollectionFile.source_id == data["plex_rating_key"],
                     Collection.user_id == user.id,
                     Collection.media_id != media.id,
+                    same_server,
                 )
             )
             for old_file in old_files_result.scalars().all():
@@ -3204,7 +3312,7 @@ async def _handle_plex_webhook(request: Request, db: AsyncSession, api_key: str,
 
             await _ensure_collection_entry(
                 db, user.id, media.id, CollectionSource.plex, data["plex_rating_key"], quality,
-                connection_id=conn.id if conn else None,
+                connection_id=server.id if server else None,
             )
             await db.commit()
 
@@ -3242,6 +3350,7 @@ async def _handle_plex_scrobble_webhook(request: Request, db: AsyncSession, api_
         raise HTTPException(status_code=404, detail="Scrobble connection not found")
     # "Ignore unmatched items" on the connection (#551, #252).
     data["skip_unmatched"] = bool(conn.ignore_unmatched)
+    data["plex_connection_id"] = await _plex_sender_connection_id(db, user.id, payload)
 
     account_title = data.get("account_title", "")
     if account_title and conn.server_username:
@@ -3474,6 +3583,33 @@ def parse_kodi_payload(payload: dict) -> dict | None:
     }
 
 
+def _prefer_owned(candidate_ids: list[int], owned_ids: set[int]) -> int | None:
+    """From same-title candidates in rank order, the first one the user owns,
+    else simply the first (#597)."""
+    for candidate in candidate_ids:
+        if candidate in owned_ids:
+            return candidate
+    return candidate_ids[0] if candidate_ids else None
+
+
+async def _users_owned_show_ids(db: AsyncSession, user_id: int | None, show_ids: list[int]) -> set[int]:
+    """Which of these shows the user has collected or watched an episode of."""
+    if user_id is None or not show_ids:
+        return set()
+    collected = (
+        select(Media.show_id)
+        .join(Collection, Collection.media_id == Media.id)
+        .where(Collection.user_id == user_id, Media.show_id.in_(show_ids))
+    )
+    watched = (
+        select(Media.show_id)
+        .join(WatchEvent, WatchEvent.media_id == Media.id)
+        .where(WatchEvent.user_id == user_id, Media.show_id.in_(show_ids))
+    )
+    result = await db.execute(collected.union(watched))
+    return {row[0] for row in result.all()}
+
+
 def _kodi_episode_matches(media: Media, data: dict, show: Show | None) -> bool:
     """Is a tmdb_id hit really the episode Kodi is playing?"""
     if show is not None and media.show_id is not None and media.show_id != show.id:
@@ -3508,15 +3644,29 @@ async def find_or_create_media_kodi(
                 pass
 
         if not series_tmdb_id and data.get("series_name"):
-            local = await db.execute(select(Show).where(Show.title.ilike(data["series_name"])))
-            local_show = local.scalars().first()
-            if local_show:
-                series_tmdb_id = local_show.tmdb_id
+            local = await db.execute(select(Show).where(Show.title.ilike(data["series_name"])).order_by(Show.id))
+            local_shows = local.scalars().all()
+            if local_shows:
+                # Same-titled shows (an anime and its live-action remake) are
+                # told apart by which one the user actually has (#597).
+                owned = await _users_owned_show_ids(db, user_id, [sh.id for sh in local_shows])
+                chosen_id = _prefer_owned([sh.id for sh in local_shows], owned)
+                series_tmdb_id = next(sh.tmdb_id for sh in local_shows if sh.id == chosen_id)
             else:
                 try:
                     res = await tmdb.search_shows(data["series_name"], api_key=api_key)
-                    if res.get("results"):
-                        series_tmdb_id = res["results"][0]["id"]
+                    results = res.get("results") or []
+                    if results:
+                        # A title-only search is a guess: when one of the hits
+                        # is a show the user already owns, that is the one
+                        # (#597). The title may differ from Kodi's ("Isekai
+                        # Izakaya" vs its full TMDB name), so ids decide.
+                        hit_ids = [r["id"] for r in results]
+                        owned_rows = await db.execute(select(Show.id, Show.tmdb_id).where(Show.tmdb_id.in_(hit_ids)))
+                        by_tmdb = {tmdb_id: show_id for show_id, tmdb_id in owned_rows.all()}
+                        owned_show_ids = await _users_owned_show_ids(db, user_id, list(by_tmdb.values()))
+                        owned_tmdb = {t for t, sid in by_tmdb.items() if sid in owned_show_ids}
+                        series_tmdb_id = _prefer_owned(hit_ids, owned_tmdb)
                 except Exception:
                     pass
 
@@ -3753,6 +3903,8 @@ async def _handle_kodi_webhook(request: Request, db: AsyncSession, user: User):
                 select(func.count()).select_from(WatchEvent).where(
                     WatchEvent.user_id == user.id,
                     WatchEvent.media_id == media.id,
+                    # A play that was only started is not watched yet.
+                    WatchEvent.completed == True,  # noqa: E712
                 )
             )
             if already.scalar_one() > 0:
@@ -3795,6 +3947,7 @@ async def kodi_library_history(
         .join(WatchEvent, WatchEvent.media_id == Media.id)
         .where(
             WatchEvent.user_id == user.id,
+            WatchEvent.completed == True,  # noqa: E712
             Media.media_type == MediaType.movie,
             Media.tmdb_id.isnot(None),
         )
@@ -3807,6 +3960,7 @@ async def kodi_library_history(
         .join(Show, Show.id == Media.show_id)
         .where(
             WatchEvent.user_id == user.id,
+            WatchEvent.completed == True,  # noqa: E712
             Media.media_type == MediaType.episode,
             Media.season_number.isnot(None),
             Media.episode_number.isnot(None),

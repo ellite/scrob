@@ -22,6 +22,7 @@ class CollectionSource(str, enum.Enum):
     nuvio    = "nuvio"
     stremio  = "stremio"
     arvio    = "arvio"
+    silo     = "silo"
     trakt    = "trakt"
     simkl    = "simkl"
     wetrakr  = "wetrakr"

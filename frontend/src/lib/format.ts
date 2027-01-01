@@ -5,6 +5,7 @@
 // which would follow the server's or browser's locale rather than the UI's.
 import { getLocale } from "../paraglide/runtime.js";
 import { m } from "../paraglide/messages.js";
+import { dateOptions } from "./date-only";
 
 type DateInput = Date | string | number;
 
@@ -60,7 +61,7 @@ export function formatLocale(): string {
 }
 
 export function formatDate(date: DateInput, options?: Intl.DateTimeFormatOptions): string {
-  return toDate(date).toLocaleDateString(formatLocale(), options);
+  return toDate(date).toLocaleDateString(formatLocale(), dateOptions(date, options));
 }
 
 export function formatTime(date: DateInput, options?: Intl.DateTimeFormatOptions): string {
