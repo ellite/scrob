@@ -537,6 +537,7 @@
   "filter_lists": "Listas",
   "filter_in_a_list": "En alguna lista",
   "filter_not_in_a_list": "Fuera de mis listas",
+  "filter_missing_episodes": "Con episodios que faltan",
   "filter_dropped": "Abandonados",
   "filter_dropped_option": "Abandonados",
   "filter_not_dropped_option": "Sin abandonar",
