@@ -353,6 +353,8 @@
   "sync_job_items_progress": "{processed} / {total} elementos",
   "filters_title": "Filtros",
   "filters_clear": "Borrar filtros",
+  "filters_back_to_top": "Arriba",
+  "filters_back_to_top_label": "Arriba: volver a los filtros",
   "filters_clear_all": "Borrar todo",
   "filters_apply": "Aplicar filtros",
   "filters_no_years": "No hay años disponibles",
