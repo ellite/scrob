@@ -864,6 +864,7 @@
   "history_no_results_for": "Sin resultados para «{query}»",
   "history_empty": "Aún no hay historial de visionado",
   "history_clear_search": "Borrar búsqueda",
+  "history_no_filter_match": "Ningún elemento del historial coincide con los filtros seleccionados",
   "history_go_discover": "Descubrir algo nuevo",
   "history_select": "Seleccionar",
   "history_select_done": "Listo",
