@@ -188,7 +188,7 @@ test("the detail page's button keeps its own look and mobile label", () => {
 test("the card action bar renders a compact Rate button only when rateable", async () => {
   const bar = await source("components/CardActionBar.astro");
   assert.match(bar, /\{rateable && \(\s*<button\s+data-action="rate"\s+data-rate-compact="true"/);
-  assert.match(bar, /grid \$\{rateable \? "grid-cols-4" : "grid-cols-3"\}/);
+  assert.match(bar, /grid \$\{rateable \? "grid-cols-4" : "grid-cols-\[auto_auto_auto\]"\}/);
 });
 
 test("with four buttons the word labels become screen-reader text, numbers stay", async () => {
