@@ -1,7 +1,7 @@
 """Add sort_title (A-Z key without leading article) and backfill it.
 
 Revision ID: titlesortkey
-Revises: listautowatch
+Revises: b7d3e9f1a2c4
 """
 
 from alembic import op
@@ -10,7 +10,7 @@ import sqlalchemy as sa
 from core.sort_title import refill_sort_titles
 
 revision = "titlesortkey"
-down_revision = "listautowatch"
+down_revision = "b7d3e9f1a2c4"
 branch_labels = None
 depends_on = None
 
