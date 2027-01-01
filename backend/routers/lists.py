@@ -8,8 +8,8 @@ import uuid
 from datetime import datetime, timezone
 from urllib.parse import unquote
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
-from typing import Optional
+from pydantic import BaseModel, Field
+from typing import Literal, Optional
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy import select, delete, func, and_, or_
 from sqlalchemy.orm import selectinload, aliased
@@ -1236,16 +1236,69 @@ async def _push_list_item_to_plex_watchlist(
             logger.warning("Failed to push list item to Plex watchlist (conn=%s, remove=%s): %s", conn.id, remove, exc)
 
 
-async def _push_season_list_item_to_trakt(
+async def _season_tmdb_ids(
+    db: AsyncSession,
+    user_id: int,
+    entries: list[tuple[Media, int]],
+) -> list[int]:
+    """TMDB ids of the given seasons - Trakt keys a season by its own TMDB id,
+    distinct from its show's. A season that can't be resolved is logged and
+    left out."""
+    from routers.media import get_user_tmdb_key
+    from core import tmdb
+
+    api_key = await get_user_tmdb_key(db, user_id)
+    ids: list[int] = []
+    for media, season_number in entries:
+        try:
+            season_data = await tmdb.get_season(media.tmdb_id, season_number, api_key=api_key)
+        except Exception as exc:
+            logger.warning(
+                "Could not resolve TMDB season id for show=%s season=%s: %s",
+                media.tmdb_id, season_number, exc,
+            )
+            continue
+        if season_data.get("id"):
+            ids.append(season_data["id"])
+    return ids
+
+
+# Trakt watchlist markers: these go to /sync/watchlist, any other slug is a Trakt list.
+_TRAKT_WATCHLIST_SLUGS = ("__watchlist__", "__watchlist_movies__", "__watchlist_shows__")
+
+# (media, season_number) of one list row; season_number is None for a whole title.
+PushEntry = tuple[Media, Optional[int]]
+
+
+def _whole_title_payload(entries: list[PushEntry]) -> dict[str, list[dict]]:
+    """{"movies": [...], "shows": [...]} for the whole-title movie/show entries
+    with a TMDB id. Season rows and other media types are left out."""
+    payload: dict[str, list[dict]] = {}
+    for media, season_number in entries:
+        if season_number is not None or not media.tmdb_id:
+            continue
+        kind = _trakt_media_type(media.media_type)
+        if kind:
+            payload.setdefault(kind, []).append({"ids": {"tmdb": media.tmdb_id}})
+    return payload
+
+
+async def _push_list_items_to_trakt(
     db: AsyncSession,
     user_id: int,
     list_trakt_slug: str,
-    media: Media,
-    season_number: int,
+    entries: list[PushEntry],
     remove: bool = False,
 ) -> None:
+    """Mirror list adds/removes to Trakt in one request: movies, shows and
+    (for genuine lists) seasons together."""
+    payload = _whole_title_payload(entries)
     # Trakt watchlists have no season granularity - only genuine lists support it.
-    if list_trakt_slug.startswith("__watchlist") or not media.tmdb_id:
+    seasons = [] if list_trakt_slug in _TRAKT_WATCHLIST_SLUGS else [
+        (media, season_number) for media, season_number in entries
+        if season_number is not None and media.tmdb_id
+    ]
+    if not payload and not seasons:
         return
 
     settings_result = await db.execute(select(UserSettings).where(UserSettings.user_id == user_id))
@@ -1258,38 +1311,26 @@ async def _push_season_list_item_to_trakt(
     ):
         return
 
-    from routers.media import get_user_tmdb_key
-    from core import tmdb
-
-    try:
-        api_key = await get_user_tmdb_key(db, user_id)
-        season_data = await tmdb.get_season(media.tmdb_id, season_number, api_key=api_key)
-        season_tmdb_id = season_data.get("id")
-    except Exception as exc:
-        logger.warning(
-            "Could not resolve TMDB season id for show=%s season=%s: %s",
-            media.tmdb_id, season_number, exc,
-        )
-        return
-    if not season_tmdb_id:
+    if seasons:
+        season_ids = await _season_tmdb_ids(db, user_id, seasons)
+        if season_ids:
+            payload["seasons"] = [{"ids": {"tmdb": season_id}} for season_id in season_ids]
+    if not payload:
         return
 
     from core import trakt as trakt_client
     from routers.trakt import ensure_valid_trakt_token
     try:
         token = await ensure_valid_trakt_token(db, settings)
-        if remove:
-            await trakt_client.remove_season_from_list(
-                settings.trakt_client_id, token,
-                list_trakt_slug, season_tmdb_id,
-            )
+        if list_trakt_slug in _TRAKT_WATCHLIST_SLUGS:
+            await trakt_client.update_watchlist(settings.trakt_client_id, token, payload, remove=remove)
         else:
-            await trakt_client.add_season_to_list(
-                settings.trakt_client_id, token,
-                list_trakt_slug, season_tmdb_id,
-            )
+            await trakt_client.update_list(settings.trakt_client_id, token, list_trakt_slug, payload, remove=remove)
     except Exception as exc:
-        logger.warning("Failed to push season list item to Trakt (slug=%s, remove=%s): %s", list_trakt_slug, remove, exc)
+        logger.warning(
+            "Failed to push list items to Trakt (slug=%s, remove=%s, count=%s): %s",
+            list_trakt_slug, remove, sum(len(v) for v in payload.values()), exc,
+        )
 
 
 async def _push_list_item_to_trakt(
@@ -1300,68 +1341,18 @@ async def _push_list_item_to_trakt(
     season_number: Optional[int] = None,
     remove: bool = False,
 ) -> None:
-    if season_number is not None:
-        await _push_season_list_item_to_trakt(db, user_id, list_trakt_slug, media, season_number, remove=remove)
-        return
-
-    trakt_type = _trakt_media_type(media.media_type)
-    if not trakt_type or not media.tmdb_id:
-        return
-
-    settings_result = await db.execute(select(UserSettings).where(UserSettings.user_id == user_id))
-    settings = settings_result.scalar_one_or_none()
-    if (
-        not settings
-        or not settings.trakt_push_lists
-        or not settings.trakt_access_token
-        or not settings.trakt_client_id
-    ):
-        return
-
-    from core import trakt as trakt_client
-    from routers.trakt import ensure_valid_trakt_token
-    try:
-        token = await ensure_valid_trakt_token(db, settings)
-        if list_trakt_slug in ("__watchlist__", "__watchlist_movies__", "__watchlist_shows__"):
-            if remove:
-                await trakt_client.remove_from_watchlist(
-                    settings.trakt_client_id, token,
-                    trakt_type, media.tmdb_id,
-                )
-            else:
-                await trakt_client.add_to_watchlist(
-                    settings.trakt_client_id, token,
-                    trakt_type, media.tmdb_id,
-                )
-        else:
-            if remove:
-                await trakt_client.remove_from_list(
-                    settings.trakt_client_id, token,
-                    list_trakt_slug, trakt_type, media.tmdb_id,
-                )
-            else:
-                await trakt_client.add_to_list(
-                    settings.trakt_client_id, token,
-                    list_trakt_slug, trakt_type, media.tmdb_id,
-                )
-    except Exception as exc:
-        logger.warning("Failed to push list item to Trakt (slug=%s, remove=%s): %s", list_trakt_slug, remove, exc)
+    await _push_list_items_to_trakt(db, user_id, list_trakt_slug, [(media, season_number)], remove=remove)
 
 
-
-async def _push_watchlist_item_to_mdblist(
+async def _push_watchlist_items_to_mdblist(
     db: AsyncSession,
     user_id: int,
-    media: Media,
-    season_number: Optional[int] = None,
+    entries: list[PushEntry],
     remove: bool = False,
 ) -> None:
     # MDBList watchlists have no season granularity - only whole movies/shows apply.
-    if (
-        season_number is not None
-        or not media.tmdb_id
-        or media.media_type not in (MediaType.movie, MediaType.series)
-    ):
+    whole = _whole_title_payload(entries)
+    if not whole:
         return
 
     settings_result = await db.execute(select(UserSettings).where(UserSettings.user_id == user_id))
@@ -1371,18 +1362,44 @@ async def _push_watchlist_item_to_mdblist(
 
     from core import mdblist as mdblist_client
 
-    kind = "movies" if media.media_type == MediaType.movie else "shows"
-    payload = {"movies": [], "shows": [], "seasons": [], "episodes": []}
-    payload[kind].append({"ids": {"tmdb": media.tmdb_id}})
+    payload = {"movies": whole.get("movies", []), "shows": whole.get("shows", []), "seasons": [], "episodes": []}
     try:
         operation = mdblist_client.remove_watchlist if remove else mdblist_client.push_watchlist
         await operation(settings.mdblist_api_key, payload)
     except Exception as exc:
         logger.warning(
-            "Failed to push list item to MDBList watchlist (remove=%s): %s",
+            "Failed to push list items to MDBList watchlist (remove=%s, count=%s): %s",
             remove,
+            len(payload["movies"]) + len(payload["shows"]),
             exc,
         )
+
+
+async def _push_watchlist_item_to_mdblist(
+    db: AsyncSession,
+    user_id: int,
+    media: Media,
+    season_number: Optional[int] = None,
+    remove: bool = False,
+) -> None:
+    await _push_watchlist_items_to_mdblist(db, user_id, [(media, season_number)], remove=remove)
+
+
+async def _push_watchlist_items(
+    db: AsyncSession,
+    user_id: int,
+    entries: list[PushEntry],
+    remove: bool = False,
+) -> None:
+    """Live push of native watchlist edits to every service that has
+    watchlist push on - one request per service for Trakt and MDBList.
+    Best-effort: a failed push is retried by that service's next
+    watchlist reconcile."""
+    await _push_list_items_to_trakt(db, user_id, "__watchlist__", entries, remove=remove)
+    await _push_watchlist_items_to_mdblist(db, user_id, entries, remove=remove)
+    # Plex needs a ratingKey lookup per title, so it stays one call per item.
+    for media, season_number in entries:
+        await _push_list_item_to_plex_watchlist(db, user_id, media, season_number=season_number, remove=remove)
 
 
 async def _push_watchlist_item(
@@ -1392,12 +1409,26 @@ async def _push_watchlist_item(
     season_number: Optional[int] = None,
     remove: bool = False,
 ) -> None:
-    """Live push of a native watchlist edit to every service that has
-    watchlist push on. Best-effort: a failed push is retried by that
-    service's next watchlist reconcile."""
-    await _push_list_item_to_trakt(db, user_id, "__watchlist__", media, season_number=season_number, remove=remove)
-    await _push_watchlist_item_to_mdblist(db, user_id, media, season_number=season_number, remove=remove)
-    await _push_list_item_to_plex_watchlist(db, user_id, media, season_number=season_number, remove=remove)
+    await _push_watchlist_items(db, user_id, [(media, season_number)], remove=remove)
+
+
+async def _push_list_changes(
+    db: AsyncSession,
+    user_id: int,
+    lst: ListModel,
+    entries: list[PushEntry],
+    remove: bool,
+) -> None:
+    """Mirror item adds/removes on one list to the services it syncs with:
+    the watchlist fans out to every service, a Trakt-linked list to Trakt.
+    Batched per list and direction so a bulk edit of hundreds of items is one
+    Trakt request, not one per item (Trakt rate-limits POSTs)."""
+    if not entries:
+        return
+    if lst.is_watchlist:
+        await _push_watchlist_items(db, user_id, entries, remove=remove)
+    elif lst.trakt_slug:
+        await _push_list_items_to_trakt(db, user_id, lst.trakt_slug, entries, remove=remove)
 
 
 @router.post("/{list_id}/items", status_code=201)
@@ -1510,10 +1541,7 @@ async def add_list_item(
     db.add(item)
     await db.commit()
 
-    if lst.is_watchlist:
-        await _push_watchlist_item(db, current_user.id, media, season_number=body.season_number, remove=False)
-    elif lst.trakt_slug:
-        await _push_list_item_to_trakt(db, current_user.id, lst.trakt_slug, media, season_number=body.season_number, remove=False)
+    await _push_list_changes(db, current_user.id, lst, [(media, body.season_number)], remove=False)
 
     item_result = await db.execute(
         select(ListItem)
@@ -1561,9 +1589,130 @@ async def remove_list_item(
     await db.delete(item)
     await db.commit()
 
-    if lst and media and lst.is_watchlist:
-        await _push_watchlist_item(db, current_user.id, media, season_number=season_number, remove=True)
-    elif lst and lst.trakt_slug and media:
-        await _push_list_item_to_trakt(db, current_user.id, lst.trakt_slug, media, season_number=season_number, remove=True)
+    if lst and media:
+        await _push_list_changes(db, current_user.id, lst, [(media, season_number)], remove=True)
 
     return {"message": "Item removed"}
+
+
+class ListItemsBulk(BaseModel):
+    action: Literal["remove", "copy", "move"]
+    # A page can hold any number of items; the frontend sends them in chunks.
+    item_ids: list[int] = Field(min_length=1, max_length=1000)
+    target_list_id: Optional[int] = None
+
+
+async def _get_owned_list(db: AsyncSession, list_id: int, user_id: int) -> ListModel:
+    """The caller's own list, or 404 - someone else's list looks missing."""
+    result = await db.execute(
+        select(ListModel).where(ListModel.id == list_id, ListModel.user_id == user_id)
+    )
+    lst = result.scalar_one_or_none()
+    if not lst:
+        raise HTTPException(status_code=404, detail="List not found")
+    return lst
+
+
+async def _copy_items(
+    db: AsyncSession, items: list[ListItem], target: ListModel
+) -> tuple[list[ListItem], list[ListItem]]:
+    """Add copies of items (media loaded) to target, without committing.
+
+    Returns (copied, already_present), both as the source rows. A row is the
+    same item when (media_id, season_number) match, like add_list_item's
+    409 check. When copying or moving an item the target already has, its
+    note is appended to the target's note unless that already contains it.
+    """
+    media_ids = {i.media_id for i in items}
+    existing: dict[tuple[int, Optional[int]], ListItem] = {}
+    if media_ids:
+        res = await db.execute(
+            select(ListItem).where(ListItem.list_id == target.id, ListItem.media_id.in_(media_ids))
+        )
+        existing = {(r.media_id, r.season_number): r for r in res.scalars().all()}
+
+    copied: list[ListItem] = []
+    already_present: list[ListItem] = []
+    for item in items:
+        key = (item.media_id, item.season_number)
+        row = existing.get(key)
+        if row is not None:
+            already_present.append(item)
+            src_note = (item.notes or "").strip()
+            tgt_note = (row.notes or "").strip()
+            if src_note and src_note not in tgt_note:
+                row.notes = f"{tgt_note}\n\n{src_note}" if tgt_note else src_note
+            continue
+        new_row = ListItem(
+            list_id=target.id,
+            media_id=item.media_id,
+            season_number=item.season_number,
+            notes=item.notes,
+        )
+        db.add(new_row)
+        existing[key] = new_row
+        copied.append(item)
+    await db.flush()
+    return copied, already_present
+
+
+@router.post("/{list_id}/items/bulk")
+async def bulk_list_items(
+    list_id: int,
+    body: ListItemsBulk,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user_or_api_key),
+):
+    """Remove, copy or move several items of a list at once.
+
+    Pushes to Trakt / the watchlist services go out once per list and
+    direction after the commit, not once per item.
+    """
+    if body.action == "remove" and body.target_list_id is not None:
+        raise HTTPException(status_code=400, detail="target_list_id is not allowed for remove")
+    if body.action != "remove" and body.target_list_id is None:
+        raise HTTPException(status_code=400, detail="target_list_id is required")
+
+    # Ownership first, so a foreign list is a 404 even when given as its own target.
+    source = await _get_owned_list(db, list_id, current_user.id)
+    target = None
+    if body.target_list_id is not None:
+        if body.target_list_id == list_id:
+            raise HTTPException(status_code=400, detail="Target list must differ from the source list")
+        target = await _get_owned_list(db, body.target_list_id, current_user.id)
+
+    ids = list(dict.fromkeys(body.item_ids))
+    res = await db.execute(
+        select(ListItem)
+        .options(selectinload(ListItem.media))
+        .where(ListItem.id.in_(ids), ListItem.list_id == source.id)
+    )
+    items = list(res.scalars().all())
+
+    copied: list[ListItem] = []
+    already_present: list[ListItem] = []
+    if target is not None:
+        copied, already_present = await _copy_items(db, items, target)
+    to_delete = items if body.action in ("remove", "move") else []
+
+    # Read before the commit: deleted rows can't be refreshed afterwards.
+    added_pushes = [(i.media, i.season_number) for i in copied]
+    removed_pushes = [(i.media, i.season_number) for i in to_delete]
+    removed_ids = [i.id for i in to_delete]
+    for item in to_delete:
+        await db.delete(item)
+    await db.commit()
+
+    if added_pushes:
+        await _push_list_changes(db, current_user.id, target, added_pushes, remove=False)
+    if removed_pushes:
+        await _push_list_changes(db, current_user.id, source, removed_pushes, remove=True)
+
+    return {
+        "added": len(copied),
+        "already_present": len(already_present),
+        "removed": len(to_delete),
+        # Ids that aren't (or are no longer) on this list.
+        "skipped": len(ids) - len(items),
+        "removed_ids": removed_ids,
+    }

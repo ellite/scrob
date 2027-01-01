@@ -440,7 +440,7 @@ class TraktClientTests(unittest.IsolatedAsyncioTestCase):
 
 
 class TraktSeasonListTests(unittest.IsolatedAsyncioTestCase):
-    async def test_add_and_remove_season_from_list_use_season_tmdb_id(self) -> None:
+    async def test_update_list_sends_seasons_by_season_tmdb_id(self) -> None:
         requests: list[tuple[str, dict]] = []
 
         def handler(request: httpx.Request) -> httpx.Response:
@@ -448,13 +448,14 @@ class TraktSeasonListTests(unittest.IsolatedAsyncioTestCase):
             return httpx.Response(200, json={"added": {}, "deleted": {}})
 
         transport = httpx.MockTransport(handler)
+        seasons = {"seasons": [{"ids": {"tmdb": 3572}}]}
         with patch.object(
             trakt.httpx,
             "AsyncClient",
             side_effect=lambda **kwargs: _REAL_ASYNC_CLIENT(transport=transport, **kwargs),
-        ):
-            await trakt.add_season_to_list("client-id", "access-token", "my-list", 3572)
-            await trakt.remove_season_from_list("client-id", "access-token", "my-list", 3572)
+        ), patch.object(trakt, "ITEMS_POST_INTERVAL", 0):
+            await trakt.update_list("client-id", "access-token", "my-list", seasons)
+            await trakt.update_list("client-id", "access-token", "my-list", seasons, remove=True)
 
         self.assertEqual(requests[0][0], "/users/me/lists/my-list/items")
         self.assertEqual(requests[0][1], {"seasons": [{"ids": {"tmdb": 3572}}]})
