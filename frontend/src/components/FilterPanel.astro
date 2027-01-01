@@ -23,16 +23,20 @@ interface Props {
   currentSort?: string;
   sections: FilterSection[];
   extraParams?: Record<string, string>; // static params (e.g. category) always preserved on Apply
+  navigate?: boolean; // default true: Apply loads basePath with the chosen filters.
+  // false: no navigation - a "filterchange" CustomEvent (detail: { key: [values], exclude_key: [values] })
+  // bubbles up for the host page to handle, like SortButton's "sortchange". Picking a saved filter sends
+  // a "filterload" with the same detail, which can name choices that aren't in `sections`.
 }
 
 import { m } from "../paraglide/messages.js";
 import type { RangeSlider } from "../lib/rangeFilters";
 
-const { id, basePath, currentSort, sections, extraParams } = Astro.props;
+const { id, basePath, currentSort, sections, extraParams, navigate = true } = Astro.props;
 const activeCount = sections.reduce((sum, s) => sum + s.selected.length + (s.excluded?.length ?? 0), 0);
 ---
 
-<div class="relative inline-flex items-stretch bg-zinc-900 border border-zinc-700 rounded-lg hover:border-zinc-600 transition" id={id} data-filter-panel-root data-base-path={basePath} data-current-sort={currentSort ?? ""} data-extra-params={JSON.stringify(extraParams ?? {})}>
+<div class="relative inline-flex items-stretch bg-zinc-900 border border-zinc-700 rounded-lg hover:border-zinc-600 transition" id={id} data-filter-panel-root data-base-path={basePath} data-current-sort={currentSort ?? ""} data-extra-params={JSON.stringify(extraParams ?? {})} data-navigate={String(navigate)}>
   <button
     type="button"
     data-role="trigger"
@@ -42,22 +46,18 @@ const activeCount = sections.reduce((sum, s) => sum + s.selected.length + (s.exc
       <path stroke-linecap="round" stroke-linejoin="round" d="M10.5 6h9.75M10.5 6a1.5 1.5 0 1 1-3 0m3 0a1.5 1.5 0 1 0-3 0M3.75 6H7.5m9 12h3.75M13.5 18a1.5 1.5 0 1 1-3 0m3 0a1.5 1.5 0 1 0-3 0M3.75 18H10.5M6 12h9.75M6 12a1.5 1.5 0 1 0-3 0m3 0a1.5 1.5 0 1 1-3 0m15.75 0H18" />
     </svg>
     {m.filters_title()}
-    {activeCount > 0 && (
-      <span class="flex items-center justify-center min-w-[1.25rem] h-5 px-1 rounded-full bg-blue-600 text-white text-xs font-semibold">{activeCount}</span>
-    )}
+    <span data-role="active-count" class:list={["flex items-center justify-center min-w-[1.25rem] h-5 px-1 rounded-full bg-blue-600 text-white text-xs font-semibold", { hidden: activeCount === 0 }]}>{activeCount}</span>
   </button>
-  {activeCount > 0 && (
-    <button
-      type="button"
-      data-role="clear-trigger"
-      aria-label={m.filters_clear()}
-      class="flex items-center px-2 border-l border-zinc-700 text-zinc-500 hover:text-zinc-100 transition cursor-pointer"
-    >
-      <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" class="w-4 h-4">
-        <path stroke-linecap="round" stroke-linejoin="round" d="M6 18 18 6M6 6l12 12" />
-      </svg>
-    </button>
-  )}
+  <button
+    type="button"
+    data-role="clear-trigger"
+    aria-label={m.filters_clear()}
+    class:list={["flex items-center px-2 border-l border-zinc-700 text-zinc-500 hover:text-zinc-100 transition cursor-pointer", { hidden: activeCount === 0 }]}
+  >
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" class="w-4 h-4">
+      <path stroke-linecap="round" stroke-linejoin="round" d="M6 18 18 6M6 6l12 12" />
+    </svg>
+  </button>
 
   <div data-role="overlay" class="fixed inset-0 z-50 hidden flex items-end sm:items-center justify-center">
     <div data-role="backdrop" class="absolute inset-0 bg-black/60 backdrop-blur-sm cursor-pointer"></div>
@@ -84,7 +84,7 @@ const activeCount = sections.reduce((sum, s) => sum + s.selected.length + (s.exc
             </svg>
           </button>
           <div data-role="accordion-content" class="hidden pb-2">
-            <p class="px-4 pt-1 pb-2 text-xs text-zinc-500">{m.filters_saved_hint()}</p>
+            {navigate && <p class="px-4 pt-1 pb-2 text-xs text-zinc-500">{m.filters_saved_hint()}</p>}
             <div data-role="saved-list"></div>
           </div>
         </div>
@@ -294,6 +294,7 @@ const activeCount = sections.reduce((sum, s) => sum + s.selected.length + (s.exc
     const applyBtn = root.querySelector<HTMLElement>('[data-role="apply"]');
     const basePath = root.dataset.basePath || "";
     const currentSort = root.dataset.currentSort || "";
+    const navigate = root.dataset.navigate !== "false";
     let extraParams: Record<string, string> = {};
     try {
       extraParams = JSON.parse(root.dataset.extraParams || "{}");
@@ -316,12 +317,28 @@ const activeCount = sections.reduce((sum, s) => sum + s.selected.length + (s.exc
     closeBtn?.addEventListener("click", close);
     backdrop?.addEventListener("click", close);
 
-    clearTrigger?.addEventListener("click", (e) => {
-      e.stopPropagation();
+    /** Hands the chosen filters over: to the page, or to its address. */
+    function applySelection(selection: Record<string, string[]>) {
+      if (!navigate) {
+        // A slider counts once, whether one or both of its ends are set.
+        const count = root.querySelectorAll('input:checked, input[data-excluded="true"]').length
+          + rangeContainers.filter((c) => rangeSelection(c).length > 0).length;
+        root.querySelector('[data-role="active-count"]')!.textContent = String(count);
+        root.querySelectorAll('[data-role="active-count"], [data-role="clear-trigger"]').forEach((el) => el.classList.toggle("hidden", count === 0));
+        root.dispatchEvent(new CustomEvent("filterchange", { bubbles: true, detail: selection }));
+        return;
+      }
       const params = new URLSearchParams();
       if (currentSort) params.set("sort", currentSort);
       Object.entries(extraParams).forEach(([k, v]) => { if (v) params.set(k, v); });
+      Object.entries(selection).forEach(([k, vs]) => vs.forEach((v) => params.append(k, v)));
       window.location.href = `${basePath}?${params.toString()}`;
+    }
+
+    clearTrigger?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (!navigate) clearAll();
+      applySelection({});
     });
 
     root.querySelectorAll<HTMLElement>('[data-role="accordion-toggle"]').forEach((btn) => {
@@ -365,13 +382,14 @@ const activeCount = sections.reduce((sum, s) => sum + s.selected.length + (s.exc
     const rangeContainers = Array.from(root.querySelectorAll<HTMLElement>("[data-range-container]"));
     rangeContainers.forEach(initRange);
 
-    clearBtn?.addEventListener("click", () => {
+    function clearAll() {
       root.querySelectorAll<HTMLInputElement>('input[type="checkbox"], input[type="radio"]').forEach((cb) => {
         cb.checked = false;
         delete cb.dataset.excluded;
       });
       rangeContainers.forEach((c) => setRange(c));
-    });
+    }
+    clearBtn?.addEventListener("click", clearAll);
 
     // Current selection as { key: [values], exclude_key: [values] }.
     function collectSelection(): Record<string, string[]> {
@@ -390,11 +408,8 @@ const activeCount = sections.reduce((sum, s) => sum + s.selected.length + (s.exc
     }
 
     applyBtn?.addEventListener("click", () => {
-      const params = new URLSearchParams();
-      if (currentSort) params.set("sort", currentSort);
-      Object.entries(extraParams).forEach(([k, v]) => { if (v) params.set(k, v); });
-      Object.entries(collectSelection()).forEach(([k, vs]) => vs.forEach((v) => params.append(k, v)));
-      window.location.href = `${basePath}?${params.toString()}`;
+      applySelection(collectSelection());
+      if (!navigate) close();
     });
 
     // ---- Saved filters ----------------------------------------------------
@@ -449,6 +464,10 @@ const activeCount = sections.reduce((sum, s) => sum + s.selected.length + (s.exc
     }
 
     function applySaved(f: Saved) {
+      if (!navigate) {
+        root.dispatchEvent(new CustomEvent("filterload", { bubbles: true, detail: f.params }));
+        return;
+      }
       root!.querySelectorAll<HTMLInputElement>('input[type="checkbox"], input[type="radio"]').forEach((cb) => {
         cb.checked = false;
         delete cb.dataset.excluded;

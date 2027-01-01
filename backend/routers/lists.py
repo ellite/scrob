@@ -25,7 +25,7 @@ from models.users import User
 from models.follows import Follow
 from models.global_settings import GlobalSettings
 from routers.media import enrich_with_state, require_anon_nav_allowed
-from core.enrichment import is_unmapped_tvdb_episode, create_media_safely, get_or_create_tvdb_series_media
+from core.enrichment import is_unmapped_tvdb_episode, create_media_safely, enrich_media, get_or_create_tvdb_series_media
 from core.identity import find_media, find_show
 from core.native_watchlist import get_or_create_watchlist, reset_watchlist_baselines
 from core.timeutil import utcnow
@@ -128,6 +128,76 @@ def _format_list(lst: ListModel) -> dict:
     }
 
 
+def _filter_details(source: Media | ShowModel) -> dict:
+    """What the list page filters by, besides the fields every item has."""
+    data = source.tmdb_data or {}
+    return {
+        "genres": [g["name"] if isinstance(g, dict) else g for g in data.get("genres") or []],
+        "status": getattr(source, "status", None) or data.get("status"),
+        "original_language": data.get("original_language"),
+    }
+
+
+def _lacks_details(media: Media) -> bool:
+    return (
+        media.media_type in (MediaType.movie, MediaType.series) and bool(media.tmdb_id)
+        and "original_language" not in (media.tmdb_data or {})
+    )
+
+
+# Lists whose titles are being completed right now.
+_completing: set[int] = set()
+
+
+async def _complete_titles(list_id: int, media_ids: list[int], api_key: str) -> None:
+    import httpx
+    from core import tmdb
+    from db import AsyncSessionLocal
+
+    try:
+        for media_id in media_ids:
+            async with AsyncSessionLocal() as db:
+                media = await db.get(Media, media_id)
+                if not media or not _lacks_details(media):
+                    continue
+                if not media.tmdb_data:
+                    await enrich_media(media, api_key=api_key)
+                if _lacks_details(media):
+                    get = tmdb.get_movie if media.media_type == MediaType.movie else tmdb.get_show
+                    try:
+                        language = (await get(media.tmdb_id, api_key=api_key)).get("original_language")
+                    except httpx.HTTPStatusError as e:
+                        if e.response.status_code != 404:
+                            raise
+                        language = None  # not on TMDB any more, so there is nothing to ask again
+                    media.tmdb_data = {**(media.tmdb_data or {}), "original_language": language}
+                await db.commit()
+    except Exception as e:
+        logger.warning("Completing the titles of list %s failed: %s", list_id, e)
+    finally:
+        _completing.discard(list_id)
+
+
+async def _maybe_complete_titles(
+    db: AsyncSession, list_id: int, items: list[ListItem], shown: list[dict], user_id: int,
+) -> None:
+    """Titles used to be stored without their original language, and some without
+    any details, which the list's filters need. Fetched in the background, for
+    the next visit. `shown` already has what the Show rows know."""
+    media_ids = [
+        i.media_id for i, m in zip(items, shown)
+        if _lacks_details(i.media) and not (m["original_language"] and m["tmdb_rating"])
+    ]
+    if not media_ids:
+        return
+    from routers.media import check_tmdb_key, get_user_tmdb_key
+
+    api_key = await get_user_tmdb_key(db, user_id)
+    if check_tmdb_key(api_key) and list_id not in _completing:
+        _completing.add(list_id)
+        asyncio.create_task(_complete_titles(list_id, media_ids, api_key))
+
+
 def _format_item(item: ListItem) -> dict:
     media = item.media
     data: dict = {
@@ -145,6 +215,9 @@ def _format_item(item: ListItem) -> dict:
             "backdrop_path": media.backdrop_path,
             "release_date": media.release_date,
             "tmdb_rating": media.tmdb_rating,
+            "runtime": media.runtime,
+            # An episode has no genres or language of its own, so it takes its show's.
+            **_filter_details(media.show if media.media_type == MediaType.episode and media.show else media),
             "season_number": item.season_number if item.season_number is not None else media.season_number,
             "episode_number": media.episode_number,
             "adult": media.adult,
@@ -1061,6 +1134,9 @@ async def get_list(
                 m["release_date"] = show.first_air_date
             if not m.get("title") and show.title:
                 m["title"] = show.title
+            for key, value in _filter_details(show).items():
+                # The show row's status is the one that is kept up to date.
+                m[key] = (value or m[key]) if key == "status" else (m[key] or value)
             if m.get("season_number") is not None:
                 m["show_title"] = show.title
                 m["show_poster_path"] = show.poster_path
@@ -1070,6 +1146,7 @@ async def get_list(
     media_dicts = [item["media"] for item in formatted_items]
     if current_user:
         await enrich_with_state(db, current_user.id, media_dicts)
+        await _maybe_complete_titles(db, lst.id, items_sorted, media_dicts, current_user.id)
 
     # Apply the viewer's metadata language, same as detail pages and history
     # do - list items were the one place translations never reached (#221).
@@ -1473,6 +1550,9 @@ async def add_list_item(
                 )
         except Exception as e:
             raise HTTPException(status_code=404, detail=f"Media not found: {e}")
+        if media.media_type != MediaType.person:
+            # Runtime and genres for the list's filters. TMDB's answer is still cached from above.
+            await enrich_media(media, api_key=api_key)
     elif body.tmdb_id and not media.adult and body.media_type in (MediaType.movie, MediaType.series):
         # Existing record may pre-date the adult flag — refresh from TMDB
         try:
@@ -1482,6 +1562,8 @@ async def add_list_item(
                 data = await tmdb.get_show(body.tmdb_id, api_key=api_key)
             if data.get("adult", False):
                 media.adult = True
+            if not media.tmdb_data:
+                await enrich_media(media, api_key=api_key)
         except Exception:
             pass
 
