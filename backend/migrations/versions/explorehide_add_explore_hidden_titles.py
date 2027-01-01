@@ -1,7 +1,7 @@
 """Add per-user lists of titles hidden from Explore (#187).
 
 Revision ID: explorehide
-Revises: listautowatch
+Revises: b7d3e9f1a2c4
 """
 
 from alembic import op
@@ -9,7 +9,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
 revision = "explorehide"
-down_revision = "listautowatch"
+down_revision = "b7d3e9f1a2c4"
 branch_labels = None
 depends_on = None
 
