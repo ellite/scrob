@@ -96,6 +96,66 @@ class JellyfinShowQueryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(requests[0]["IncludeItemTypes"], "Series")
 
 
+class JellyfinCollectionCollapseTests(unittest.IsolatedAsyncioTestCase):
+    """Jellyfin replaces collection members with the collection item unless
+    CollapseBoxSetItems is false. Pull and lookup queries have to ask for
+    the movies and shows themselves, or those titles never import."""
+
+    async def _capture(self, call) -> list[dict[str, str]]:
+        requests: list[dict[str, str]] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            requests.append(dict(request.url.params))
+            if request.url.path.endswith("/Items") or request.url.path == "/Items":
+                return httpx.Response(200, json={"Items": [], "TotalRecordCount": 0})
+            return httpx.Response(200, json={"Id": "item-id"})
+
+        transport = httpx.MockTransport(handler)
+        with patch.object(
+            jellyfin.httpx,
+            "AsyncClient",
+            side_effect=lambda **kwargs: _REAL_ASYNC_CLIENT(transport=transport, **kwargs),
+        ):
+            await call()
+        return requests
+
+    async def test_library_pulls_request_uncollapsed_movies_and_shows(self) -> None:
+        cases = (
+            ("movies", lambda: jellyfin.get_movies(
+                "library-id", "http://jellyfin.local", "token", "user-id"
+            )),
+            ("shows", lambda: jellyfin.get_shows(
+                "library-id", "http://jellyfin.local", "token", "user-id"
+            )),
+            ("episodes", lambda: jellyfin.get_episodes(
+                "library-id", "http://jellyfin.local", "token", "user-id"
+            )),
+        )
+        for name, call in cases:
+            with self.subTest(query=name):
+                requests = await self._capture(call)
+                self.assertEqual(requests[0]["CollapseBoxSetItems"], "false")
+
+    async def test_tmdb_lookups_request_uncollapsed_movies_and_shows(self) -> None:
+        movie_requests = await self._capture(
+            lambda: jellyfin.find_movie_by_tmdb_id("http://jellyfin.local", "token", 550)
+        )
+        self.assertEqual(movie_requests[0]["IncludeItemTypes"], "Movie")
+        self.assertEqual(movie_requests[0]["CollapseBoxSetItems"], "false")
+
+        series_requests = await self._capture(
+            lambda: jellyfin.find_episode_by_ids("http://jellyfin.local", "token", 1399, 1, 1)
+        )
+        self.assertEqual(series_requests[0]["IncludeItemTypes"], "Series")
+        self.assertEqual(series_requests[0]["CollapseBoxSetItems"], "false")
+
+        index_requests = await self._capture(
+            lambda: jellyfin.build_tmdb_index("http://jellyfin.local", "token", "Movie")
+        )
+        self.assertEqual(index_requests[0]["IncludeItemTypes"], "Movie")
+        self.assertEqual(index_requests[0]["CollapseBoxSetItems"], "false")
+
+
 class JellyfinTimeoutRetryTests(unittest.IsolatedAsyncioTestCase):
     """#533: one slow page used to abort the whole pull with a ReadTimeout."""
 

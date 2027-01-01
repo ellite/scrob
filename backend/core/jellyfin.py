@@ -10,6 +10,10 @@ TIMEOUT = httpx.Timeout(120.0)  # 120 second timeout
 # whole pull (#533). Pages are kept small and a timed-out page is retried.
 PAGE_SIZE = 100
 TIMEOUT_RETRIES = 2
+# Jellyfin replaces movies and shows that belong to a collection with the
+# collection item unless CollapseBoxSetItems is false. A pull then never
+# sees those titles, so their watched state and ratings are not imported.
+_COLLAPSE_BOX_SET_ITEMS = False
 
 _TMDB_PROVIDER_PATH_RE = re.compile(r"/(?:movie|tv)/(\d+)")
 
@@ -178,6 +182,7 @@ async def get_movies(library_id: str, url: str, token: str, user_id: str, extra_
             "ParentId": library_id,
             "IncludeItemTypes": "Movie",
             "Recursive": True,
+            "CollapseBoxSetItems": _COLLAPSE_BOX_SET_ITEMS,
             "Fields": "ProviderIds,MediaStreams,Overview,Genres,CommunityRating,OfficialRating,RunTimeTicks,PremiereDate,UserData,DateCreated" + extra_fields,
             "Limit": page_size,
             "StartIndex": start,
@@ -202,6 +207,7 @@ async def get_shows(library_id: str, url: str, token: str, user_id: str) -> list
             "ParentId": library_id,
             "IncludeItemTypes": "Series",
             "Recursive": True,
+            "CollapseBoxSetItems": _COLLAPSE_BOX_SET_ITEMS,
             "Fields": "ProviderIds",
             "Limit": page_size,
             "StartIndex": start,
@@ -226,6 +232,7 @@ async def get_episodes(library_id: str, url: str, token: str, user_id: str, extr
             "ParentId": library_id,
             "IncludeItemTypes": "Episode",
             "Recursive": True,
+            "CollapseBoxSetItems": _COLLAPSE_BOX_SET_ITEMS,
             # Jellyfin returns virtual records for missing episodes unless they
             # are explicitly excluded. They have no local media file and must
             # never be imported into a user's collection.
@@ -310,6 +317,7 @@ async def _scan_for_tmdb_match(url: str, token: str, item_type: str, tmdb_id: in
         data = await _get(url, token, "Items", params={
             "Recursive": True,
             "IncludeItemTypes": item_type,
+            "CollapseBoxSetItems": _COLLAPSE_BOX_SET_ITEMS,
             "Fields": "ProviderIds",
             "Limit": page_size,
             "StartIndex": start,
@@ -330,6 +338,7 @@ async def find_movie_by_tmdb_id(url: str, token: str, tmdb_id: int, user_id: Opt
         data = await _get(url, token, "Items", params={
             "Recursive": True,
             "IncludeItemTypes": "Movie",
+            "CollapseBoxSetItems": _COLLAPSE_BOX_SET_ITEMS,
             "AnyProviderIdEquals": f"Tmdb.{tmdb_id}",
             "Fields": "MediaStreams,Path,ProviderIds",
             "Limit": 25,
@@ -396,6 +405,7 @@ async def find_episode_by_ids(url: str, token: str, series_tmdb_id: int, season:
         series_data = await _get(url, token, "Items", params={
             "Recursive": True,
             "IncludeItemTypes": "Series",
+            "CollapseBoxSetItems": _COLLAPSE_BOX_SET_ITEMS,
             "AnyProviderIdEquals": f"Tmdb.{series_tmdb_id}",
             "Fields": "ProviderIds",
             "Limit": 25,
@@ -435,6 +445,7 @@ async def build_tmdb_index(url: str, token: str, item_type: str) -> Dict[int, st
         data = await _get(url, token, "Items", params={
             "Recursive": True,
             "IncludeItemTypes": item_type,
+            "CollapseBoxSetItems": _COLLAPSE_BOX_SET_ITEMS,
             "Fields": "ProviderIds",
             "Limit": page_size,
             "StartIndex": start,
@@ -467,6 +478,7 @@ async def build_tvdb_index(url: str, token: str, item_type: str) -> Dict[int, st
         data = await _get(url, token, "Items", params={
             "Recursive": True,
             "IncludeItemTypes": item_type,
+            "CollapseBoxSetItems": _COLLAPSE_BOX_SET_ITEMS,
             "Fields": "ProviderIds",
             "Limit": page_size,
             "StartIndex": start,
