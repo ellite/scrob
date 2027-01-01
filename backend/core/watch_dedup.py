@@ -144,7 +144,10 @@ async def find_duplicate_watch_event(
     finished, so it must not swallow the real completion (#481).
 
     Callers that follow a None result by inserting the new WatchEvent get
-    race protection for free: see _acquire_dedup_lock."""
+    race protection for free: see _acquire_dedup_lock.
+
+    A play the user moved to another date also matches at its original time,
+    the time its source still reports it at (WatchEvent.original_watched_at)."""
     if not window_minutes:
         return None
     await _acquire_dedup_lock(db, user_id, media_id)
@@ -155,7 +158,10 @@ async def find_duplicate_watch_event(
         WatchEvent.user_id == user_id,
         or_(WatchEvent.media_id == media_id, WatchEvent.media_id.in_(_same_episode_media_ids(media_id))),
         WatchEvent.completed.is_(True),
-        effective_time.between(at - delta, at + delta),
+        or_(
+            effective_time.between(at - delta, at + delta),
+            WatchEvent.original_watched_at.between(at - delta, at + delta),
+        ),
     )
     if exclude_id is not None:
         query = query.where(WatchEvent.id != exclude_id)
@@ -172,14 +178,23 @@ async def load_existing_watch_times(db: AsyncSession, user_id: int) -> dict[int,
     An episode that exists as several Media rows (same show/season/episode,
     #527) shares one list of times across all of them, so a play recorded
     against one row is seen as a duplicate when the import resolves the same
-    episode to another."""
+    episode to another.
+
+    A play the user moved to another date counts at its original time too,
+    the time the import source still reports it at."""
     result = await db.execute(
-        select(WatchEvent.media_id, func.coalesce(WatchEvent.watched_at, WatchEvent.created_at))
+        select(
+            WatchEvent.media_id,
+            func.coalesce(WatchEvent.watched_at, WatchEvent.created_at),
+            WatchEvent.original_watched_at,
+        )
         .where(WatchEvent.user_id == user_id)
     )
     times: dict[int, list[datetime]] = {}
-    for media_id, at in result.all():
+    for media_id, at, original_at in result.all():
         times.setdefault(media_id, []).append(at)
+        if original_at is not None:
+            times[media_id].append(original_at)
     if not times:
         return times
 

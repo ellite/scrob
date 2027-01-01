@@ -591,7 +591,7 @@ export interface UserSettings {
 export interface MediaServerConnection {
   id: number;
   user_id: number;
-  type: "jellyfin" | "emby" | "plex" | "nuvio" | "stremio" | "arvio";
+  type: "jellyfin" | "emby" | "plex" | "nuvio" | "stremio" | "arvio" | "silo";
   name: string;
   url: string;
   token: string;
@@ -614,7 +614,7 @@ export interface MediaServerConnection {
 }
 
 export interface MediaServerConnectionCreate {
-  type: "jellyfin" | "emby" | "plex" | "nuvio" | "stremio" | "arvio";
+  type: "jellyfin" | "emby" | "plex" | "nuvio" | "stremio" | "arvio" | "silo";
   name: string;
   url: string;
   token: string;
@@ -781,6 +781,8 @@ export interface MediaItem {
   next_up_hidden?: boolean;
   // Movie/show detail only (#187) - the title is hidden from Explore.
   explore_hidden?: boolean;
+  // Next Up only (#195): episode 1 of a later season, or a season's last episode.
+  next_up_label?: "new_season" | "season_finale" | null;
   // Next Up remaining-content estimate (#170) — released unwatched episodes
   // for the show and their estimated total runtime in minutes.
   episodes_left?: number | null;
