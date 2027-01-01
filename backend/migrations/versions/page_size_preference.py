@@ -4,7 +4,7 @@ from alembic import op
 import sqlalchemy as sa
 
 revision = "pagesizepref"
-down_revision = "listautowatch"
+down_revision = "b7d3e9f1a2c4"
 branch_labels = None
 depends_on = None
 
