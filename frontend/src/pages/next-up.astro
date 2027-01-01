@@ -109,7 +109,7 @@ const gridClass = viewMode === "list"
 
 <script>
   import { m } from '../paraglide/messages.js';
-  import { formatEpisodesLeft } from '../lib/media-format';
+  import { formatEpisodesLeft, nextUpLabel } from '../lib/media-format';
   import { formatRating } from '../lib/format';
 
   const token = (window as any).__AUTH_TOKEN__ ?? '';
@@ -154,6 +154,11 @@ const gridClass = viewMode === "list"
       if (bv == null) return -1;
       return (av - bv) * dir;
     });
+  }
+
+  function statusPill(item, extra = '') {
+    const label = nextUpLabel(item.next_up_label);
+    return label ? `<span class="inline-block text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border whitespace-nowrap ${label.classes} ${extra}">${esc(label.text)}</span>` : '';
   }
 
   function episodesLeftLabel(item) {
@@ -242,6 +247,7 @@ const gridClass = viewMode === "list"
                 <h3 class="text-sm sm:text-base font-bold text-zinc-100 group-hover:text-blue-400 truncate transition-colors leading-tight" data-spoiler="title">${esc(item.title)}</h3>
                 <div class="flex flex-wrap items-center gap-x-3 gap-y-0.5 mt-1 text-xs font-medium">
                   ${sxe ? `<span class="font-bold text-blue-400 tracking-wide">${esc(sxe)}</span>` : ''}
+                  ${statusPill(item)}
                   ${episodesLeftLabel(item) ? `<span class="text-zinc-500">${esc(episodesLeftLabel(item))}</span>` : ''}
                   ${rating ? `<span class="text-yellow-400 font-bold" data-spoiler="rating">★ ${esc(rating)}</span>` : ''}
                 </div>
@@ -271,6 +277,7 @@ const gridClass = viewMode === "list"
             ${item.show_title ? `<h3 class="text-xs font-medium text-zinc-400 truncate mb-0.5">${esc(item.show_title)}</h3>` : ''}
             <h3 class="text-sm font-bold text-zinc-100 group-hover:text-blue-400 truncate transition-colors leading-tight mb-1" data-spoiler="title">${esc(item.title)}</h3>
             ${sxe ? `<p class="text-[11px] font-bold text-blue-400 tracking-wide">${esc(sxe)}</p>` : ''}
+            ${statusPill(item, 'mt-0.5')}
             ${episodesLeftLabel(item) ? `<p class="text-[11px] text-zinc-500 font-medium mt-0.5">${esc(episodesLeftLabel(item))}</p>` : ''}
           </a>
         </div>

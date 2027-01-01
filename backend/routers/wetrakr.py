@@ -1109,6 +1109,8 @@ async def _run_wetrakr_push(user_id: int, job_id: int) -> None:
             if settings.wetrakr_push_watched:
                 watched_query = select(WatchEvent.media_id).where(
                     WatchEvent.user_id == user_id,
+                    # A merely started title would go out as "watched, date unknown".
+                    WatchEvent.completed == True,
                     # Plays pulled from WeTrakr are never pushed back to it.
                     WatchEvent.origin.is_distinct_from("wetrakr"),
                 )
