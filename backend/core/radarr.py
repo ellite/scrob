@@ -17,6 +17,11 @@ _library = LibraryCache("Radarr", _LIBRARY_TTL, _LIBRARY_FAILURE_TTL, _LIBRARY_M
 _LIBRARY_CACHE: Dict[str, tuple] = _library.store
 
 
+def forget_failed_library(url: str, token: str) -> None:
+    """Drop a cached download failure for this connection (startup prewarm)."""
+    _library.forget_failure(f"{url.rstrip('/')}|{token}")
+
+
 async def get_all_movie_tmdb_ids(url: str, token: str) -> Optional[Set[int]]:
     """TMDB ids of every movie in Radarr, cached per server; None on failure."""
     async def fetch() -> Set[int]:

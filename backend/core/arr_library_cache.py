@@ -37,6 +37,16 @@ class LibraryCache:
         self._inflight.clear()
         self._retry_after.clear()
 
+    def forget_failure(self, key: str) -> None:
+        """Drop a cached failure marker so the next caller tries again at once.
+
+        For the startup prewarm (core/arr_prewarm.py): Sonarr/Radarr may boot later than
+        scrob, and that failure must not hide the badges for failure_ttl. A cached
+        snapshot stays; failures on the request path keep their marker."""
+        cached = self.store.get(key)
+        if cached is not None and cached[1] is None:
+            self.store.pop(key, None)
+
     async def get(self, key: str, fetch: Callable[[], Awaitable[Any]]) -> Optional[Any]:
         cached = self.store.get(key)
         if cached:
