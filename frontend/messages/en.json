@@ -905,6 +905,8 @@
   ],
   "history_delete_selected_body": "This removes them from your watch history. This cannot be undone.",
   "history_delete_selected_failed": "Failed - retry",
+  "history_redate_selected": "Change date",
+  "history_redate_selected_title": "New date for the selected entries",
   "dropped_page_title": "Dropped",
   "dropped_summary": [
     {
@@ -949,6 +951,8 @@
   "next_up_empty": "Nothing to watch next.",
   "next_up_empty_hint": "Start watching a show to see your next episodes here.",
   "next_up_restore": "Restore to Next Up",
+  "next_up_label_new_season": "New season",
+  "next_up_label_season_finale": "Season finale",
   "next_up_hide_or_drop": "Hide or drop this show",
   "next_up_refresh_progress": [
     {
@@ -2110,6 +2114,10 @@
   "conn_search_for_the_correct_tmdb_movie": "Search for the correct TMDB movie",
   "conn_provider_email": "{provider} Email",
   "conn_provider_profile": "{provider} Profile",
+  "conn_silo_key_hint": "Create the key in Silo with the scopes catalog:read, watch:read, watch:write and libraries:read.",
+  "conn_silo_test_to_load_profiles": "Press Test to load profiles",
+  "conn_silo_choose_profile": "Choose the Silo profile to sync, then press Add again.",
+  "conn_silo_live_hint": "Silo is read on each pull, so set a pull interval to keep it current.",
   "conn_provider_password": "{provider} Password",
   "conn_item_collection_status": "collection status",
   "conn_item_watched_status": "watched status",
