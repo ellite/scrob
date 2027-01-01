@@ -122,6 +122,8 @@ export interface SeasonMeta {
 export interface SeasonState {
   watched: boolean;
   in_library: boolean;
+  /** Collected episodes of the season (real count, not derived from collection_pct). */
+  collected_count?: number;
   collection_pct: number;
   watch_pct: number;
   watch_started?: boolean;
