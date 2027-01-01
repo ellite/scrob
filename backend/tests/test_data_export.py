@@ -217,7 +217,7 @@ class SecretCategoryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(out["rpdb_api_key"], "rpdb-secret")
 
     async def test_media_connection_includes_token(self) -> None:
-        conn = SimpleNamespace(type="plex", name="Plex", url="http://x", token="plex-token",
+        conn = SimpleNamespace(type="plex", name="Plex", url="http://x", token="plex-token", app_key="own-app-key",
                                 server_user_id=None, server_username="me",
                                 sync_collection=True, sync_watched=True, sync_ratings=True, sync_playback=True,
                                 push_watched=False, push_collection=False, push_playback=False, push_ratings=False,
@@ -227,6 +227,7 @@ class SecretCategoryTests(unittest.IsolatedAsyncioTestCase):
         out = await data_export.build_media_connections(db, user_id=1)
 
         self.assertEqual(out[0]["token"], "plex-token")
+        self.assertEqual(out[0]["app_key"], "own-app-key")
 
     async def test_scrobble_connection_has_no_secret_fields(self) -> None:
         conn = SimpleNamespace(type="jellyfin", name="Jellyfin", server_user_id="u1", server_username=None,
