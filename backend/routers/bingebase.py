@@ -39,7 +39,8 @@ async def run_bingebase_push(user_id: int, job_id: int) -> None:
             events_result = await db.execute(
                 select(WatchEvent)
                 .options(selectinload(WatchEvent.media))
-                .where(WatchEvent.user_id == user_id)
+                # Every row goes out as a "stop" at 100 %, so finished plays only.
+                .where(WatchEvent.user_id == user_id, WatchEvent.completed == True)  # noqa: E712
                 .order_by(WatchEvent.watched_at.asc())
             )
             events = events_result.scalars().all()

@@ -178,6 +178,37 @@ async def get_current_user_or_api_key(
     )
 
 
+async def get_session_or_api_key_user(
+    db: AsyncSession = Depends(get_db),
+    token: Optional[str] = Depends(oauth2_scheme_optional),
+    api_key: Optional[str] = Query(None, description="Scrob API key, as an alternative to a JWT Bearer token"),
+    x_api_key: Optional[str] = Header(None, alias="X-Api-Key"),
+) -> tuple[User, bool]:
+    """For endpoints that serve an API key less than a login session. Returns
+    (user, is_session). Unlike get_current_user_or_api_key, a device-grant
+    token is refused, as get_current_user refuses it."""
+    if token:
+        try:
+            return await get_current_user(db, token), True
+        except HTTPException as exc:
+            # 401 is a stale or unreadable token, so a key may still apply.
+            if exc.status_code != status.HTTP_401_UNAUTHORIZED:
+                raise
+
+    key = api_key or x_api_key
+    if key:
+        result = await db.execute(select(User).where(User.api_key == key))
+        user = result.scalar_one_or_none()
+        if user:
+            return user, False
+
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Could not validate credentials",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+
 async def get_optional_user_or_api_key(
     db: AsyncSession = Depends(get_db),
     jwt_user: Optional[User] = Depends(get_optional_user),

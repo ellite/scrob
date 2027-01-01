@@ -31,9 +31,9 @@ const meta = ext ? SOURCE_META[ext.source] : null;
 const Tag = ext?.url ? "a" : "span";
 ---
 {(showTmdb && tmdbRating) && (
-  <span class={`flex items-center gap-1.5 text-yellow-400 font-black ${extraClass}`}>
+  <span class={`flex items-center gap-1.5 rounded-md border border-yellow-400/40 bg-black/90 px-2 py-1 text-yellow-300 font-black shadow-md ${extraClass}`}>
     <span class="text-lg leading-none">★</span> {tmdbRating}
-    <span class="text-[10px] font-black tracking-widest text-yellow-400/60 self-end pb-0.5">TMDB</span>
+    <span class="text-[10px] font-black tracking-widest text-yellow-200/80 self-end pb-0.5">TMDB</span>
   </span>
 )}
 {ext && meta && (ext.value != null || !tmdbRating) && (
