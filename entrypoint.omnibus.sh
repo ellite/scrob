@@ -4,7 +4,7 @@ set -e
 PUID=${PUID:-1000}
 PGID=${PGID:-1000}
 BACKEND_PORT=${BACKEND_PORT:-7331}
-export BACKEND_PORT
+export BACKEND_PORT PUID PGID
 
 # Add the installed PostgreSQL binaries to PATH (initdb and postgres live in
 # /usr/libexec/postgresql17 on Alpine, outside the default PATH)
@@ -26,9 +26,6 @@ fi
 # the group/user for the requested PGID/PUID (ignore errors if already exist)
 addgroup -g "$PGID" scrob 2>/dev/null || true
 adduser -D -H -u "$PUID" -G "$(getent group "$PGID" | cut -d: -f1)" -s /sbin/nologin scrob 2>/dev/null || true
-
-# Allow the unprivileged user to write to Docker's stdout/stderr
-chmod o+w /dev/stdout /dev/stderr
 
 # Fix ownership of app data dir
 chown -R "$PUID:$PGID" /app/backend/data
@@ -77,7 +74,7 @@ if [ -z "$DATABASE_URL" ]; then
     su-exec "$PUID:$PGID" pg_ctl -D "$PGDATA" stop -m fast
 
     echo "Starting Scrob with embedded PostgreSQL (frontend :7330, backend 127.0.0.1:${BACKEND_PORT})..."
-    exec su-exec "$PUID:$PGID" /usr/local/bin/supervisord -n -c /etc/supervisor/supervisord.omnibus.conf
+    exec /usr/local/bin/supervisord -n -c /etc/supervisor/supervisord.omnibus.conf
 
 else
     # ── External database mode — behaves identically to the standard image ─────
@@ -86,5 +83,5 @@ else
     su-exec "$PUID:$PGID" .venv/bin/python -m alembic upgrade head
 
     echo "Starting Scrob (frontend :7330, backend 127.0.0.1:${BACKEND_PORT})..."
-    exec su-exec "$PUID:$PGID" /usr/local/bin/supervisord -n -c /etc/supervisor/supervisord.conf
+    exec /usr/local/bin/supervisord -n -c /etc/supervisor/supervisord.conf
 fi
