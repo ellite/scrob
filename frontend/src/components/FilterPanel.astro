@@ -14,6 +14,7 @@ interface FilterSection {
   multi?: boolean; // false renders radios (single-select) instead of checkboxes; default true
   tristate?: boolean; // checkboxes cycle include (check) -> exclude (cross) -> off; excluded values go in `exclude_<key>`
   excluded?: string[]; // currently excluded values for a tristate section
+  range?: RangeSlider; // two-handle slider instead of options (lib/rangeFilters.ts)
 }
 
 interface Props {
@@ -25,6 +26,7 @@ interface Props {
 }
 
 import { m } from "../paraglide/messages.js";
+import type { RangeSlider } from "../lib/rangeFilters";
 
 const { id, basePath, currentSort, sections, extraParams } = Astro.props;
 const activeCount = sections.reduce((sum, s) => sum + s.selected.length + (s.excluded?.length ?? 0), 0);
@@ -96,7 +98,22 @@ const activeCount = sections.reduce((sum, s) => sum + s.selected.length + (s.exc
             </button>
             <div data-role="accordion-content" class:list={["pb-2", { hidden: section.selected.length + (section.excluded?.length ?? 0) === 0 }]}>
               {section.tristate && <p class="px-4 pt-1 pb-2 text-xs text-zinc-500">{m.filters_tristate_hint()}</p>}
-              {section.dynamic ? (
+              {section.range ? (
+                // Two overlaid range inputs over stop indexes; data-range-values
+                // maps an index to the value that is sent.
+                <div class="px-4 py-4" data-range-container data-range-values={JSON.stringify(section.range.values)} data-range-labels={JSON.stringify(section.range.labels)} data-range-from-key={section.range.fromKey} data-range-to-key={section.range.toKey}>
+                  <div class="flex justify-between text-sm text-zinc-300 mb-3">
+                    <span data-range-from-label>{section.range.labels[section.range.fromIndex]}</span>
+                    <span data-range-to-label>{section.range.labels[section.range.toIndex]}</span>
+                  </div>
+                  <div class="dual-range">
+                    <div class="dual-range-track"></div>
+                    <div class="dual-range-fill" data-range-fill></div>
+                    <input type="range" data-range-from min="0" max={section.range.values.length - 1} step="1" value={section.range.fromIndex} aria-valuetext={section.range.labels[section.range.fromIndex]} aria-label={m.filters_range_from({ filter: section.label })} class="dual-range-input" />
+                    <input type="range" data-range-to min="0" max={section.range.values.length - 1} step="1" value={section.range.toIndex} aria-valuetext={section.range.labels[section.range.toIndex]} aria-label={m.filters_range_to({ filter: section.label })} class="dual-range-input" />
+                  </div>
+                </div>
+              ) : section.dynamic ? (
                 <div class="px-4 py-3 text-sm text-zinc-500">{m.common_loading()}</div>
               ) : (section.options ?? []).map((opt) => (
                 <label class="flex items-center gap-3 px-4 py-3 text-sm text-zinc-300 cursor-pointer transition-colors hover:bg-zinc-800/60 has-[:checked]:text-zinc-100">
@@ -171,6 +188,64 @@ const activeCount = sections.reduce((sum, s) => sum + s.selected.length + (s.exc
 
 <script>
   import { m } from '../paraglide/messages.js';
+  import { rangeParams, savedRangeValues } from '../lib/rangeFilters';
+
+  // ---- Range sliders ------------------------------------------------------
+  function rangeInputs(container: HTMLElement) {
+    return {
+      from: container.querySelector<HTMLInputElement>("[data-range-from]")!,
+      to: container.querySelector<HTMLInputElement>("[data-range-to]")!,
+      values: JSON.parse(container.dataset.rangeValues || "[]") as number[],
+      labels: JSON.parse(container.dataset.rangeLabels || "[]") as string[],
+    };
+  }
+
+  function syncRange(container: HTMLElement) {
+    const { from, to, labels } = rangeInputs(container);
+    const max = Number(from.max) || 1;
+    container.querySelector("[data-range-from-label]")!.textContent = labels[Number(from.value)] ?? from.value;
+    container.querySelector("[data-range-to-label]")!.textContent = labels[Number(to.value)] ?? to.value;
+    // Screen readers announce the stop label ("240+ min"), not the index.
+    from.setAttribute("aria-valuetext", labels[Number(from.value)] ?? from.value);
+    to.setAttribute("aria-valuetext", labels[Number(to.value)] ?? to.value);
+    const fill = container.querySelector<HTMLElement>("[data-range-fill]")!;
+    fill.style.left = `${(Number(from.value) / max) * 100}%`;
+    fill.style.right = `${100 - (Number(to.value) / max) * 100}%`;
+    // Handles on top of each other: in the upper half the lower handle goes
+    // on top (it can only move left), in the lower half the upper one.
+    to.style.zIndex = "4";
+    from.style.zIndex = Number(from.value) > max / 2 ? "5" : "3";
+  }
+
+  function initRange(container: HTMLElement) {
+    const { from, to } = rangeInputs(container);
+    from.addEventListener("input", () => {
+      if (Number(from.value) > Number(to.value)) from.value = to.value;
+      syncRange(container);
+    });
+    to.addEventListener("input", () => {
+      if (Number(to.value) < Number(from.value)) to.value = from.value;
+      syncRange(container);
+    });
+    syncRange(container);
+  }
+
+  /** Query params of one slider: only ends moved away from their outer stop. */
+  function rangeSelection(container: HTMLElement): [string, string][] {
+    const { from, to, values } = rangeInputs(container);
+    const slider = { fromKey: container.dataset.rangeFromKey!, toKey: container.dataset.rangeToKey!, values };
+    return rangeParams(slider, Number(from.value), Number(to.value));
+  }
+
+  /** Moves a slider to the stops nearest to the given values (undefined = outer stop). */
+  function setRange(container: HTMLElement, fromValue?: number, toValue?: number) {
+    const { from, to, values } = rangeInputs(container);
+    const nearest = (v: number) => values.reduce((best, x, i) => (Math.abs(x - v) < Math.abs(values[best] - v) ? i : best), 0);
+    from.value = String(fromValue === undefined ? 0 : nearest(fromValue));
+    to.value = String(toValue === undefined ? values.length - 1 : nearest(toValue));
+    if (Number(from.value) > Number(to.value)) from.value = to.value;
+    syncRange(container);
+  }
 
   function renderYearCheckboxes(content: Element, years: number[], selected: Set<string>) {
     if (years.length === 0) {
@@ -287,11 +362,15 @@ const activeCount = sections.reduce((sum, s) => sum + s.selected.length + (s.exc
       });
     });
 
+    const rangeContainers = Array.from(root.querySelectorAll<HTMLElement>("[data-range-container]"));
+    rangeContainers.forEach(initRange);
+
     clearBtn?.addEventListener("click", () => {
       root.querySelectorAll<HTMLInputElement>('input[type="checkbox"], input[type="radio"]').forEach((cb) => {
         cb.checked = false;
         delete cb.dataset.excluded;
       });
+      rangeContainers.forEach((c) => setRange(c));
     });
 
     // Current selection as { key: [values], exclude_key: [values] }.
@@ -306,6 +385,7 @@ const activeCount = sections.reduce((sum, s) => sum + s.selected.length + (s.exc
         const key = cb.dataset.filterKey;
         if (key) add(`exclude_${key}`, cb.value);
       });
+      rangeContainers.forEach((c) => rangeSelection(c).forEach(([k, v]) => add(k, v)));
       return out;
     }
 
@@ -340,6 +420,12 @@ const activeCount = sections.reduce((sum, s) => sum + s.selected.length + (s.exc
     let overwriteId: number | null = null;
 
     function labelFor(key: string, value: string): string {
+      const slider = rangeContainers.find((c) => c.dataset.rangeFromKey === key || c.dataset.rangeToKey === key);
+      if (slider) {
+        const { values, labels } = rangeInputs(slider);
+        const label = labels[values.indexOf(Number(value))] ?? value;
+        return slider.dataset.rangeFromKey === key ? `≥ ${label}` : `≤ ${label}`;
+      }
       const input = Array.from(root!.querySelectorAll<HTMLInputElement>(`input[data-filter-key="${key}"]`)).find((i) => i.value === value);
       return input?.closest("label")?.querySelector(".label-text, span")?.textContent?.trim() || value;
     }
@@ -354,7 +440,8 @@ const activeCount = sections.reduce((sum, s) => sum + s.selected.length + (s.exc
 
     function expandActiveSections() {
       root!.querySelectorAll<HTMLElement>("[data-key]").forEach((section) => {
-        const any = section.querySelector('input:checked, input[data-excluded="true"]');
+        const any = section.querySelector('input:checked, input[data-excluded="true"]')
+          || Array.from(section.querySelectorAll<HTMLElement>("[data-range-container]")).some((c) => rangeSelection(c).length > 0);
         if (!any) return;
         section.querySelector('[data-role="accordion-content"]')?.classList.remove("hidden");
         section.querySelector(".chevron")?.classList.add("rotate-180");
@@ -365,6 +452,11 @@ const activeCount = sections.reduce((sum, s) => sum + s.selected.length + (s.exc
       root!.querySelectorAll<HTMLInputElement>('input[type="checkbox"], input[type="radio"]').forEach((cb) => {
         cb.checked = false;
         delete cb.dataset.excluded;
+      });
+      // Older saved filters (min_rating, year, my_rating) map onto the sliders.
+      rangeContainers.forEach((c) => {
+        const { from, to } = savedRangeValues(f.params, c.dataset.rangeFromKey!, c.dataset.rangeToKey!);
+        setRange(c, from, to);
       });
       for (const [k, vs] of Object.entries(f.params)) {
         const excluded = k.startsWith("exclude_");
@@ -546,4 +638,14 @@ const activeCount = sections.reduce((sum, s) => sum + s.selected.length + (s.exc
   .filter-panel-scroll::-webkit-scrollbar {
     display: none;
   }
+
+  /* Two-handle range slider: two overlaid range inputs on one track. */
+  .dual-range { position: relative; height: 1.75rem; }
+  .dual-range-track { position: absolute; top: 50%; left: 0; right: 0; height: 4px; border-radius: 9999px; background: #3f3f46; transform: translateY(-50%); }
+  .dual-range-fill { position: absolute; top: 50%; height: 4px; border-radius: 9999px; background: #3b82f6; transform: translateY(-50%); }
+  .dual-range-input { position: absolute; top: 0; left: 0; width: 100%; height: 100%; margin: 0; background: transparent; pointer-events: none; -webkit-appearance: none; appearance: none; }
+  .dual-range-input::-webkit-slider-thumb { pointer-events: auto; -webkit-appearance: none; appearance: none; height: 16px; width: 16px; border-radius: 9999px; background: #3b82f6; border: 2px solid #fff; cursor: pointer; }
+  .dual-range-input::-moz-range-thumb { pointer-events: auto; height: 16px; width: 16px; border-radius: 9999px; background: #3b82f6; border: 2px solid #fff; cursor: pointer; }
+  .dual-range-input::-webkit-slider-runnable-track { background: transparent; }
+  .dual-range-input::-moz-range-track { background: transparent; }
 </style>
