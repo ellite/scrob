@@ -59,7 +59,7 @@ _CONNECTIONS_SETTINGS_FIELDS = (
 )
 
 _MEDIA_CONNECTION_FIELDS = (
-    "type", "name", "url", "token", "server_user_id", "server_username",
+    "type", "name", "url", "token", "app_key", "server_user_id", "server_username",
     "sync_collection", "sync_watched", "sync_ratings", "sync_playback",
     "push_watched", "push_collection", "push_playback", "push_ratings",
     "ignore_unmatched",
