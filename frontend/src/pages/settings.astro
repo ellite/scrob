@@ -6,13 +6,24 @@ import { connectionIconHtml } from "../lib/connectionIcons";
 import { UI_LANGUAGES } from "../lib/ui-languages";
 import { m } from "../paraglide/messages.js";
 import { formatDateTime } from "../lib/format";
+import { SOURCE_OPTIONS } from "../lib/externalRatings";
 import { getViewerTimeZone } from "../lib/viewerTimeZone";
+import { resolveHomeSections } from "../lib/homeSections";
+import { homeSectionLabel } from "../lib/homeSectionLabels";
 
 const { token } = Astro.locals;
-const [settings, me] = await Promise.all([
+const ratingSourceLabels: Record<string, string> = {
+  tmdb: m.settings_display_rating_source_tmdb(),
+  tomatometer: m.settings_display_rating_source_tomatometer(),
+  popcornmeter: m.settings_display_rating_source_popcornmeter(),
+};
+const [settings, me, ownedLists, listRemovals] = await Promise.all([
   Astro.locals.settings ?? api.auth.getSettings(token!),
   api.auth.me(token!),
+  api.lists.getSummary(token!).then(result => result.lists ?? null).catch(() => null),
+  api.lists.getRemovals(token!).then(result => result.removals ?? null).catch(() => null),
 ]);
+const viewerTimeZone = getViewerTimeZone(Astro.cookies);
 const hasTmdbKey = settings.has_effective_tmdb_key;
 const hasTvdbKey = settings.has_effective_tvdb_key;
 const defaultEpisodeOrder = settings.default_episode_order ?? '';
@@ -290,6 +301,42 @@ try {
               <div class="w-11 h-6 bg-zinc-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-500"></div>
             </label>
           </div>
+          <div class="p-4 bg-zinc-900/60 rounded-xl border border-zinc-800 space-y-3">
+            <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-3 sm:gap-6">
+              <div>
+                <p class="text-sm font-semibold text-zinc-100 mb-1">{m.settings_display_rating_source()}</p>
+                <p class="text-xs text-zinc-400">{m.settings_display_rating_source_description()}</p>
+                {!(settings.mdblist_connected || settings.has_global_mdblist_key) && (
+                  <p class="text-xs text-amber-400 mt-2" set:html={m.settings_display_rating_source_needs_key({ link: `<a href="/connections" class="underline">${m.settings_display_rating_source_connections()}</a>` })} />
+                )}
+              </div>
+              <select
+                id="rating-source-select"
+                name="rating_source"
+                class="w-full sm:w-auto sm:shrink-0 bg-zinc-800 border border-zinc-600 text-zinc-100 text-sm rounded-lg px-3 py-2 focus:outline-none focus:border-blue-500"
+              >
+                {SOURCE_OPTIONS.map((o) => (
+                  <option value={o.value} selected={(settings.rating_source ?? "tmdb") === o.value}>{ratingSourceLabels[o.value] ?? o.label}</option>
+                ))}
+              </select>
+            </div>
+            <div id="rating-show-tmdb-row" class:list={["flex items-start justify-between gap-6 pt-3 border-t border-zinc-800", { hidden: (settings.rating_source ?? "tmdb") === "tmdb" }]}>
+              <div>
+                <p class="text-sm font-semibold text-zinc-100 mb-1">{m.settings_display_show_tmdb()}</p>
+                <p class="text-xs text-zinc-400">{m.settings_display_show_tmdb_description()}</p>
+              </div>
+              <label class="relative inline-flex items-center shrink-0 cursor-pointer mt-0.5">
+                <input
+                  type="checkbox"
+                  name="rating_show_tmdb"
+                  id="rating-show-tmdb-toggle"
+                  class="sr-only peer"
+                  checked={settings.rating_show_tmdb === true}
+                />
+                <div class="w-11 h-6 bg-zinc-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-500"></div>
+              </label>
+            </div>
+          </div>
           <div class="flex items-start justify-between gap-6 p-4 bg-zinc-900/60 rounded-xl border border-zinc-800">
             <div>
               <p class="text-sm font-semibold text-zinc-100 mb-1">Hide watched from Recently Added</p>
@@ -321,6 +368,70 @@ try {
               />
               <div class="w-11 h-6 bg-zinc-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-500"></div>
             </label>
+          </div>
+          <div class="flex items-start justify-between gap-6 p-4 bg-zinc-900/60 rounded-xl border border-zinc-800">
+            <div>
+              <p class="text-sm font-semibold text-zinc-100 mb-1">{m.settings_one_click_watched()}</p>
+              <p class="text-xs text-zinc-400">{m.settings_one_click_watched_hint()}</p>
+            </div>
+            <label class="relative inline-flex items-center shrink-0 cursor-pointer mt-0.5">
+              <input
+                type="checkbox"
+                name="one_click_watched"
+                id="one-click-watched-toggle"
+                class="sr-only peer"
+                checked={settings.one_click_watched === true}
+              />
+              <div class="w-11 h-6 bg-zinc-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-500"></div>
+            </label>
+          </div>
+          <div class="p-4 bg-zinc-900/60 rounded-xl border border-zinc-800">
+            <p class="text-sm font-semibold text-zinc-100 mb-1">{m.settings_spoilers()}</p>
+            <p class="text-xs text-zinc-400 mb-3">{m.settings_spoilers_hint()}</p>
+            <div id="spoiler-settings" class="divide-y divide-zinc-800/60 border border-zinc-800 rounded-lg overflow-hidden">
+              {([
+                ["titles", m.settings_spoilers_titles()],
+                ["overviews", m.settings_spoilers_overviews()],
+                ["images", m.settings_spoilers_images()],
+                ["ratings", m.settings_spoilers_ratings()],
+                ["runtime", m.settings_spoilers_runtime()],
+                ["comments", m.settings_spoilers_comments()],
+              ] as const).map(([key, label]) => (
+                <label class="flex items-center justify-between gap-4 px-3 py-2 bg-zinc-950/40 cursor-pointer">
+                  <span class="text-sm text-zinc-200">{label}</span>
+                  <span class="relative inline-flex items-center shrink-0">
+                    <input type="checkbox" class="sr-only peer" data-spoiler-setting={key} checked={(settings as any).spoiler_protection?.[key] === true} />
+                    <div class="w-11 h-6 bg-zinc-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-500"></div>
+                  </span>
+                </label>
+              ))}
+            </div>
+          </div>
+          <div class="p-4 bg-zinc-900/60 rounded-xl border border-zinc-800">
+            <div class="flex items-start justify-between gap-6 mb-3">
+              <div>
+                <p class="text-sm font-semibold text-zinc-100 mb-1">{m.settings_home_sections()}</p>
+                <p class="text-xs text-zinc-400">{m.settings_home_sections_hint()}</p>
+              </div>
+              <button type="button" id="home-sections-reset" class="shrink-0 text-xs font-bold text-zinc-400 hover:text-zinc-100 cursor-pointer transition-colors">{m.settings_home_sections_reset()}</button>
+            </div>
+            <ul id="home-sections-list" class="divide-y divide-zinc-800/60 border border-zinc-800 rounded-lg overflow-hidden">
+              {resolveHomeSections(settings.home_sections).map((section) => (
+                <li class="flex items-center gap-3 px-3 py-2 bg-zinc-950/40" data-home-section={section.key}>
+                  <label class="relative inline-flex items-center shrink-0 cursor-pointer">
+                    <input type="checkbox" class="home-section-visible sr-only peer" checked={section.visible} aria-label={homeSectionLabel(section.key)} />
+                    <div class="w-11 h-6 bg-zinc-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-500"></div>
+                  </label>
+                  <span class="flex-1 text-sm text-zinc-200">{homeSectionLabel(section.key)}</span>
+                  <button type="button" class="home-section-up p-1.5 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 disabled:opacity-30 disabled:pointer-events-none cursor-pointer transition-colors" aria-label={m.settings_move_up()}>
+                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" class="w-4 h-4"><path stroke-linecap="round" stroke-linejoin="round" d="M4.5 15.75l7.5-7.5 7.5 7.5" /></svg>
+                  </button>
+                  <button type="button" class="home-section-down p-1.5 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 disabled:opacity-30 disabled:pointer-events-none cursor-pointer transition-colors" aria-label={m.settings_move_down()}>
+                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" class="w-4 h-4"><path stroke-linecap="round" stroke-linejoin="round" d="M19.5 8.25l-7.5 7.5-7.5-7.5" /></svg>
+                  </button>
+                </li>
+              ))}
+            </ul>
           </div>
           <div class="flex items-start justify-between gap-6 p-4 bg-zinc-900/60 rounded-xl border border-zinc-800">
             <div>
@@ -481,6 +592,59 @@ try {
               </div>
             </div>
           </div>
+        </div>
+      </section>
+
+      <!-- Lists: automatic removal of watched items (#338) -->
+      <section>
+        <h2 class="section-headline mb-4 border-b border-zinc-800 pb-2">{m.list_auto_remove_watched()}</h2>
+        <p class="mb-3 text-sm text-zinc-400">{m.list_auto_remove_watched_help()}</p>
+        {ownedLists === null ? <p role="alert" class="text-sm text-red-400">{m.list_auto_remove_load_error()}</p> : (
+          <div class="divide-y divide-zinc-800/60 border border-zinc-800 rounded-lg overflow-hidden">
+          {ownedLists.map(list => (
+            <div class="px-3 py-2 bg-zinc-950/40">
+              <label class="flex items-center justify-between gap-4 cursor-pointer">
+                <span class="text-sm text-zinc-200 min-w-0 truncate">{list.name}</span>
+                <span class="relative inline-flex items-center shrink-0">
+                  <input type="checkbox" class="sr-only peer" data-auto-remove-list={list.id} data-field="auto_remove_watched" checked={list.auto_remove_watched} />
+                  <div class="w-11 h-6 bg-zinc-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-500 peer-disabled:opacity-50"></div>
+                </span>
+              </label>
+              <label class:list={["mt-2 pl-4 flex items-start justify-between gap-4 cursor-pointer", !list.auto_remove_watched && "hidden"]} data-include-earlier-row={list.id}>
+                <span class="text-xs text-zinc-400">{m.list_auto_remove_include_earlier()}<span class="block text-zinc-500">{m.list_auto_remove_include_earlier_help()}</span></span>
+                <span class="relative inline-flex items-center shrink-0">
+                  <input type="checkbox" class="sr-only peer" data-auto-remove-list={list.id} data-field="auto_remove_include_earlier" checked={list.auto_remove_include_earlier} />
+                  <div class="w-11 h-6 bg-zinc-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-500 peer-disabled:opacity-50"></div>
+                </span>
+              </label>
+            </div>
+          ))}
+          </div>
+        )}
+        <div class="mt-4" id="list-removals">
+          <div class="mb-2 flex items-center justify-between gap-3">
+            <h3 class="text-sm font-semibold text-zinc-200">{m.list_auto_remove_trash_title()}</h3>
+            {listRemovals && listRemovals.length > 0 && (
+              <button type="button" data-restore-batch={listRemovals[0].removed_at} class="text-xs text-blue-400 hover:text-blue-300 disabled:opacity-50">{m.list_auto_remove_restore_last_run()}</button>
+            )}
+          </div>
+          {listRemovals === null ? <p role="alert" class="text-sm text-red-400">{m.list_auto_remove_trash_load_error()}</p> : (
+            <>
+              <p data-removals-empty class:list={["text-sm text-zinc-500", listRemovals.length > 0 && "hidden"]}>{m.list_auto_remove_trash_empty()}</p>
+              <ul class="divide-y divide-zinc-800">
+                {listRemovals.map(entry => (
+                  <li class="flex items-center justify-between gap-3 py-1.5 text-sm" data-removal={entry.id} data-removed-at={entry.removed_at}>
+                    <span class="min-w-0 truncate">
+                      {entry.media.title}{entry.media.year && <span class="text-zinc-500"> ({entry.media.year})</span>}
+                      {entry.season_number != null && <span class="text-zinc-400"> · {m.media_season_number({ number: entry.season_number })}</span>}
+                      <span class="block text-xs text-zinc-500">{entry.list_name} · {formatDateTime(entry.removed_at + "Z", { timeZone: viewerTimeZone, dateStyle: "medium", timeStyle: "short" })}</span>
+                    </span>
+                    <button type="button" data-restore-removal={entry.id} class="shrink-0 text-xs text-blue-400 hover:text-blue-300 disabled:opacity-50">{m.list_auto_remove_restore()}</button>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
         </div>
       </section>
 
@@ -1174,6 +1338,72 @@ try {
     const navBottom = nav ? nav.getBoundingClientRect().bottom : 0;
     msg.style.top = `max(16px, calc(env(safe-area-inset-top, 0px) + 8px), ${navBottom + 12}px)`;
   }
+
+  document.querySelectorAll<HTMLInputElement>('[data-auto-remove-list]').forEach(input => {
+    input.addEventListener('change', async () => {
+      const checked = input.checked;
+      const field = input.dataset.field!;
+      input.disabled = true;
+      try {
+        const response = await fetch('/api/proxy/lists/' + input.dataset.autoRemoveList, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({ [field]: checked }),
+        });
+        if (!response.ok) throw new Error('List update failed');
+        if (field === 'auto_remove_watched') {
+          document.querySelector(`[data-include-earlier-row="${input.dataset.autoRemoveList}"]`)?.classList.toggle('hidden', !checked);
+        }
+        showMessage(m.common_action_successful(), 'success', { scroll: false });
+      } catch {
+        input.checked = !checked;
+        showMessage(m.list_auto_remove_save_error(), 'error', { scroll: false });
+      } finally {
+        input.disabled = false;
+      }
+    });
+  });
+
+  // Restore trash for automatic removal (#338).
+  async function restoreRemovals(button: HTMLButtonElement, path: string, body: object | undefined, rows: () => Element[]) {
+    button.disabled = true;
+    try {
+      const response = await fetch('/api/proxy/lists/removals/' + path, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      if (!response.ok) throw new Error('Restore failed');
+      const result = await response.json();
+      rows().forEach(row => row.remove());
+      const batchButton = document.querySelector<HTMLButtonElement>('[data-restore-batch]');
+      const newest = document.querySelector<HTMLElement>('[data-removal]');
+      if (batchButton) {
+        if (newest) batchButton.dataset.restoreBatch = newest.dataset.removedAt;
+        else batchButton.remove();
+      }
+      document.querySelector('[data-removals-empty]')?.classList.toggle('hidden', !!newest);
+      if (result.skipped) showMessage(m.list_auto_remove_restore_skipped(), 'error', { scroll: false });
+      else showMessage(m.common_action_successful(), 'success', { scroll: false });
+    } catch {
+      showMessage(m.list_auto_remove_restore_error(), 'error', { scroll: false });
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  document.getElementById('list-removals')?.addEventListener('click', event => {
+    const button = (event.target as Element).closest<HTMLButtonElement>('button');
+    if (!button || button.disabled) return;
+    if (button.dataset.restoreRemoval) {
+      const id = button.dataset.restoreRemoval;
+      restoreRemovals(button, `${id}/restore`, undefined, () => [...document.querySelectorAll(`[data-removal="${id}"]`)]);
+    } else if (button.dataset.restoreBatch) {
+      const removedAt = button.dataset.restoreBatch;
+      restoreRemovals(button, 'restore', { removed_at: removedAt },
+        () => [...document.querySelectorAll<HTMLElement>('[data-removal]')].filter(row => row.dataset.removedAt === removedAt));
+    }
+  });
 
   function showMessage(text, type = 'success', opts: { scroll?: boolean } = {}) {
     const msg = document.getElementById('js-message');
@@ -2191,6 +2421,24 @@ try {
     });
   }
 
+  const ratingSourceSelect = document.getElementById('rating-source-select') as HTMLSelectElement | null;
+  const ratingShowTmdbToggle = document.getElementById('rating-show-tmdb-toggle') as HTMLInputElement | null;
+  const patchRatingSettings = async (body: Record<string, unknown>) => {
+    const tok = (document.getElementById('app-data') as HTMLElement | null)?.dataset.token ?? '';
+    await fetch('/api/proxy/auth/settings', {
+      method: 'PATCH',
+      headers: { 'Authorization': `Bearer ${tok}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  };
+  ratingSourceSelect?.addEventListener('change', async () => {
+    document.getElementById('rating-show-tmdb-row')?.classList.toggle('hidden', ratingSourceSelect.value === 'tmdb');
+    await patchRatingSettings({ rating_source: ratingSourceSelect.value });
+  });
+  ratingShowTmdbToggle?.addEventListener('change', async () => {
+    await patchRatingSettings({ rating_show_tmdb: ratingShowTmdbToggle.checked });
+  });
+
   const minimalistNextUpToggle = document.getElementById('minimalist-next-up-toggle') as HTMLInputElement | null;
   if (minimalistNextUpToggle) {
     minimalistNextUpToggle.addEventListener('change', async () => {
@@ -2235,6 +2483,80 @@ try {
         method: 'PATCH',
         headers: { 'Authorization': `Bearer ${tok}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({ condense_history_by_show: condenseHistoryToggle.checked }),
+      });
+    });
+  }
+
+  // #114: homepage section order and visibility. Every change saves the
+  // whole list; Reset stores null, which means the default layout.
+  const homeSectionsList = document.getElementById('home-sections-list');
+  if (homeSectionsList) {
+    const rows = () => [...homeSectionsList.querySelectorAll<HTMLElement>('[data-home-section]')];
+    const refreshArrows = () => {
+      const all = rows();
+      all.forEach((row, i) => {
+        (row.querySelector('.home-section-up') as HTMLButtonElement).disabled = i === 0;
+        (row.querySelector('.home-section-down') as HTMLButtonElement).disabled = i === all.length - 1;
+      });
+    };
+    const saveHomeSections = async (value: { key: string; visible: boolean }[] | null) => {
+      const tok = (document.getElementById('app-data') as HTMLElement | null)?.dataset.token ?? '';
+      await fetch('/api/proxy/auth/settings', {
+        method: 'PATCH',
+        headers: { 'Authorization': `Bearer ${tok}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ home_sections: value }),
+      });
+    };
+    const saveFromDom = () => saveHomeSections(rows().map((row) => ({
+      key: row.dataset.homeSection!,
+      visible: (row.querySelector('.home-section-visible') as HTMLInputElement).checked,
+    })));
+    homeSectionsList.addEventListener('click', (e) => {
+      const btn = (e.target as Element).closest('.home-section-up, .home-section-down');
+      const row = btn?.closest<HTMLElement>('[data-home-section]');
+      if (!btn || !row) return;
+      if (btn.classList.contains('home-section-up') && row.previousElementSibling) {
+        row.previousElementSibling.before(row);
+      } else if (btn.classList.contains('home-section-down') && row.nextElementSibling) {
+        row.nextElementSibling.after(row);
+      } else return;
+      refreshArrows();
+      (btn as HTMLElement).focus();
+      saveFromDom();
+    });
+    homeSectionsList.addEventListener('change', (e) => {
+      if ((e.target as Element).classList.contains('home-section-visible')) saveFromDom();
+    });
+    document.getElementById('home-sections-reset')?.addEventListener('click', async () => {
+      await saveHomeSections(null);
+      window.location.reload();
+    });
+    refreshArrows();
+  }
+
+  // #150: saves the whole spoiler_protection map on every change.
+  const spoilerSettings = document.getElementById('spoiler-settings');
+  spoilerSettings?.addEventListener('change', async () => {
+    const tok = (document.getElementById('app-data') as HTMLElement | null)?.dataset.token ?? '';
+    const value: Record<string, boolean> = {};
+    spoilerSettings.querySelectorAll<HTMLInputElement>('[data-spoiler-setting]').forEach((el) => {
+      value[el.dataset.spoilerSetting!] = el.checked;
+    });
+    await fetch('/api/proxy/auth/settings', {
+      method: 'PATCH',
+      headers: { 'Authorization': `Bearer ${tok}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ spoiler_protection: value }),
+    });
+  });
+
+  const oneClickWatchedToggle = document.getElementById('one-click-watched-toggle') as HTMLInputElement | null;
+  if (oneClickWatchedToggle) {
+    oneClickWatchedToggle.addEventListener('change', async () => {
+      const tok = (document.getElementById('app-data') as HTMLElement | null)?.dataset.token ?? '';
+      await fetch('/api/proxy/auth/settings', {
+        method: 'PATCH',
+        headers: { 'Authorization': `Bearer ${tok}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ one_click_watched: oneClickWatchedToggle.checked }),
       });
     });
   }

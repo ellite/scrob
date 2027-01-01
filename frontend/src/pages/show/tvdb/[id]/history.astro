@@ -1,0 +1,10 @@
+---
+// #321: the history of a TheTVDB-only show (see show/[id]/history.astro).
+import HistoryView from "../../../../components/HistoryView.astro";
+
+Astro.response.headers.set("Cache-Control", "no-store");
+const { id } = Astro.params;
+if (!id || !/^\d+$/.test(id)) return Astro.redirect("/404");
+---
+
+<HistoryView basePath={`/show/tvdb/${id}/history`} scope={{ show_tvdb_id: Number(id) }} backHref={`/show/tvdb/${id}`} />

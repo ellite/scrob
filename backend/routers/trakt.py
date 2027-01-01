@@ -93,7 +93,7 @@ async def ensure_valid_trakt_token(
     if await trakt_client.validate_token(settings.trakt_client_id, settings.trakt_access_token):
         return settings.trakt_access_token
 
-    if not (settings.trakt_refresh_token and settings.trakt_client_secret):
+    if not settings.trakt_refresh_token:
         raise TraktTokenError("Trakt token expired. Please reconnect Trakt in Settings.")
 
     try:
@@ -241,10 +241,11 @@ def _parse_trakt_datetime(value: str | None) -> datetime | None:
 
 
 def _require_trakt_config(settings: UserSettings):
-    if not settings.trakt_client_id or not settings.trakt_client_secret:
+    # The Client Secret is optional: new Trakt apps don't get one (#457).
+    if not settings.trakt_client_id:
         raise HTTPException(
             status_code=503,
-            detail="Trakt Client ID and Client Secret are not configured. Add them in Settings → Sync → Trakt.",
+            detail="Trakt Client ID is not configured. Add it in Settings → Sync → Trakt.",
         )
 
 
@@ -264,9 +265,12 @@ async def trakt_device_start(
 
     _require_trakt_config(settings)
 
-    data = await trakt_client.start_device_auth(settings.trakt_client_id)
+    # No secret: authenticate the device flow with PKCE instead (#457).
+    verifier = None if settings.trakt_client_secret else trakt_client.new_pkce_verifier()
+    data = await trakt_client.start_device_auth(settings.trakt_client_id, code_verifier=verifier)
 
     settings.trakt_device_code = data["device_code"]
+    settings.trakt_code_verifier = verifier
     await db.commit()
 
     return {
@@ -296,10 +300,12 @@ async def trakt_device_poll(
             settings.trakt_client_id,
             settings.trakt_client_secret,
             settings.trakt_device_code,
+            code_verifier=settings.trakt_code_verifier,
         )
     except Exception as exc:
         # Permanent failure (expired / denied)
         settings.trakt_device_code = None
+        settings.trakt_code_verifier = None
         await db.commit()
         raise HTTPException(status_code=400, detail=f"Authorization failed: {exc}")
 
@@ -312,6 +318,7 @@ async def trakt_device_poll(
     settings.trakt_refresh_token = token_data["refresh_token"]
     settings.trakt_token_expires_at = token_data.get("expires_in", 0) + int(datetime.now(timezone.utc).timestamp())
     settings.trakt_device_code = None
+    settings.trakt_code_verifier = None
     settings.trakt_history_cursor_at = None
     await db.commit()
 
@@ -328,7 +335,7 @@ async def trakt_disconnect(
     settings = result.scalar_one_or_none()
 
     if settings and settings.trakt_access_token:
-        if settings.trakt_client_id and settings.trakt_client_secret:
+        if settings.trakt_client_id:
             await trakt_client.revoke_token(
                 settings.trakt_client_id,
                 settings.trakt_client_secret,
@@ -1696,7 +1703,8 @@ async def _run_trakt_push(user_id: int, job_id: int) -> None:
                 return
 
             all_media_ids: set[int] = set()
-            watch_events: list[tuple[int, datetime]] = []
+            # (media_id, watched_at, original_watched_at)
+            watch_events: list[tuple[int, datetime | None, datetime | None]] = []
             collected_ids: set[int] = set()
             ratings_map: RatingChanges = {}
 
@@ -1723,13 +1731,13 @@ async def _run_trakt_push(user_id: int, job_id: int) -> None:
 
             if settings.trakt_push_watched:
                 watched_result = await db.execute(
-                    select(WatchEvent.media_id, WatchEvent.watched_at).where(
+                    select(WatchEvent.media_id, WatchEvent.watched_at, WatchEvent.original_watched_at).where(
                         WatchEvent.user_id == user_id,
                         WatchEvent.completed.is_(True),
                     )
                 )
-                watch_events = [(media_id, watched_at) for media_id, watched_at in watched_result.all()]
-                all_media_ids |= {media_id for media_id, _ in watch_events}
+                watch_events = [tuple(row) for row in watched_result.all()]
+                all_media_ids |= {row[0] for row in watch_events}
 
 
             if settings.trakt_push_collection:
@@ -1785,12 +1793,18 @@ async def _run_trakt_push(user_id: int, job_id: int) -> None:
                 movie_candidates: list[tuple[tuple, int, datetime]] = []
                 episode_candidates: list[tuple[tuple, int, int, int, datetime]] = []
                 local_keys: set[tuple] = set()
+                # Candidate key -> the play's time before the user moved it to
+                # another date (#406). Trakt still holding the play at that
+                # time means it already has it; pushing the new time would
+                # add a second play.
+                original_at_by_key: dict[tuple, datetime] = {}
 
-                for media_id, watched_at in watch_events:
+                for media_id, watched_at, original_at in watch_events:
                     media = media_by_id.get(media_id)
                     if not media:
                         continue
                     normalized_at = _normalize_history_time(watched_at)
+                    key = None
                     if media.media_type == MediaType.movie and media.tmdb_id:
                         key = ("movie", media.tmdb_id, normalized_at)
                         if key not in local_keys:
@@ -1821,11 +1835,14 @@ async def _run_trakt_push(user_id: int, job_id: int) -> None:
                                     media.episode_number,
                                     watched_at,
                                 ))
+                    if key is not None and original_at is not None:
+                        original_at_by_key.setdefault(key, _normalize_history_time(original_at))
 
                 if local_keys:
                     timestamps = [key[-1] for key in local_keys]
-                    known_timestamps = [t for t in timestamps if t is not None]
-                    if len(known_timestamps) < len(timestamps):
+                    # Original times widen the fetched window so they can be found.
+                    known_timestamps = [t for t in timestamps if t is not None] + list(original_at_by_key.values())
+                    if any(t is None for t in timestamps):
                         # At least one candidate has no known date — an unbounded
                         # fetch is required to find any existing "unknown" remote
                         # entry it might already match (there's no window to scope it to).
@@ -1848,19 +1865,23 @@ async def _run_trakt_push(user_id: int, job_id: int) -> None:
                         ),
                     )
                     remote_times = _remote_history_times(remote_movies, remote_episodes)
-                    watched_already_present = sum(
-                        1 for key in local_keys
-                        if _history_play_seen(remote_times, key[:-1], key[-1])
-                    )
+
+                    def _seen(key: tuple) -> bool:
+                        if _history_play_seen(remote_times, key[:-1], key[-1]):
+                            return True
+                        original_at = original_at_by_key.get(key)
+                        return original_at is not None and _history_play_seen(remote_times, key[:-1], original_at)
+
+                    watched_already_present = sum(1 for key in local_keys if _seen(key))
                     pending: list[tuple[str, tuple]] = [
                         ("movie", (tmdb_id, watched_at))
                         for key, tmdb_id, watched_at in movie_candidates
-                        if not _history_play_seen(remote_times, key[:-1], key[-1])
+                        if not _seen(key)
                     ]
                     pending.extend(
                         ("episode", (show_tmdb_id, season, episode_number, watched_at))
                         for key, show_tmdb_id, season, episode_number, watched_at in episode_candidates
-                        if not _history_play_seen(remote_times, key[:-1], key[-1])
+                        if not _seen(key)
                     )
 
                     for index in range(0, len(pending), TRAKT_HISTORY_PUSH_BATCH_SIZE):

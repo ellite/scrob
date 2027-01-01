@@ -44,12 +44,12 @@ def _movie_media(id=1, tmdb_id=100, title="A Movie", release_date="2020-05-01"):
     return SimpleNamespace(id=id, tmdb_id=tmdb_id, title=title, release_date=release_date, media_type=MediaType.movie, season_number=None, episode_number=None, show_id=None)
 
 
-def _episode_media(id=2, tmdb_id=200, title="Pilot", show_id=9, season_number=1, episode_number=1):
-    return SimpleNamespace(id=id, tmdb_id=tmdb_id, title=title, release_date=None, media_type=MediaType.episode, season_number=season_number, episode_number=episode_number, show_id=show_id)
+def _episode_media(id=2, tmdb_id=200, title="Pilot", show_id=9, season_number=1, episode_number=1, tvdb_id=None):
+    return SimpleNamespace(id=id, tmdb_id=tmdb_id, tvdb_id=tvdb_id, title=title, release_date=None, media_type=MediaType.episode, season_number=season_number, episode_number=episode_number, show_id=show_id)
 
 
-def _series_media(id=3, tmdb_id=300, title="A Show"):
-    return SimpleNamespace(id=id, tmdb_id=tmdb_id, title=title, release_date=None, media_type=MediaType.series, season_number=None, episode_number=None, show_id=None)
+def _series_media(id=3, tmdb_id=300, title="A Show", tvdb_id=None, release_date=None):
+    return SimpleNamespace(id=id, tmdb_id=tmdb_id, tvdb_id=tvdb_id, title=title, release_date=release_date, media_type=MediaType.series, season_number=None, episode_number=None, show_id=None)
 
 
 def _show(id=9, tmdb_id=200, title="The Show", tvdb_id=500, first_air_date="2018-01-01"):
@@ -220,7 +220,8 @@ class SecretCategoryTests(unittest.IsolatedAsyncioTestCase):
         conn = SimpleNamespace(type="plex", name="Plex", url="http://x", token="plex-token",
                                 server_user_id=None, server_username="me",
                                 sync_collection=True, sync_watched=True, sync_ratings=True, sync_playback=True,
-                                push_watched=False, push_collection=False, push_playback=False, push_ratings=False)
+                                push_watched=False, push_collection=False, push_playback=False, push_ratings=False,
+                                ignore_unmatched=False)
         db = _FakeSession([[conn]])
 
         out = await data_export.build_media_connections(db, user_id=1)
@@ -229,7 +230,7 @@ class SecretCategoryTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_scrobble_connection_has_no_secret_fields(self) -> None:
         conn = SimpleNamespace(type="jellyfin", name="Jellyfin", server_user_id="u1", server_username=None,
-                                sync_collection=True, sync_watched=True, sync_playback=True)
+                                sync_collection=True, sync_watched=True, sync_playback=True, ignore_unmatched=False)
         db = _FakeSession([[conn]])
 
         out = await data_export.build_scrobble_connections(db, user_id=1)
