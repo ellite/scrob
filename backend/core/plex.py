@@ -210,21 +210,40 @@ async def find_movie_by_tmdb_id(url: str, token: str, tmdb_id: int) -> Optional[
         return None
 
 
+_episode_cache: Dict[tuple, tuple] = {}
+_episode_locks: Dict[tuple, asyncio.Lock] = {}
+
+
+async def _get_episode_keys(url: str, token: str, show_key: str) -> Dict[tuple, str]:
+    """Return {(season, episode): ratingKey} for one show, kept as long as the
+    library index so a push with many episodes Plex doesn't have asks for each
+    show's list once, not once per missing episode (#679)."""
+    key = (url.rstrip("/"), token, show_key)
+    async with _episode_locks.setdefault(key, asyncio.Lock()):
+        cached = _episode_cache.get(key)
+        if cached and time.monotonic() - cached[0] < _INDEX_TTL:
+            return cached[1]
+        data = await _get(
+            f"{url.rstrip('/')}/library/metadata/{show_key}/allLeaves",
+            token,
+            params={"includeGuids": 1},
+        )
+        episodes: Dict[tuple, str] = {}
+        for item in data.get("MediaContainer", {}).get("Metadata", []):
+            if item.get("ratingKey"):
+                episodes.setdefault((item.get("parentIndex"), item.get("index")), str(item["ratingKey"]))
+        _episode_cache[key] = (time.monotonic(), episodes)
+        return episodes
+
+
 async def find_episode_by_ids(url: str, token: str, series_tmdb_id: int, season: int, episode: int) -> Optional[Dict]:
     """Search all Plex libraries for an episode by series TMDB ID + season + episode number."""
     try:
         show_key = (await _get_tmdb_index(url, token))["show"].get(int(series_tmdb_id))
         if not show_key:
             return None
-        data = await _get(
-            f"{url.rstrip('/')}/library/metadata/{show_key}/allLeaves",
-            token,
-            params={"includeGuids": 1},
-        )
-        for item in data.get("MediaContainer", {}).get("Metadata", []):
-            if item.get("parentIndex") == season and item.get("index") == episode and item.get("ratingKey"):
-                return await get_item(url, token, str(item["ratingKey"]))
-        return None
+        rating_key = (await _get_episode_keys(url, token, show_key)).get((season, episode))
+        return await get_item(url, token, rating_key) if rating_key else None
     except Exception:
         return None
 
