@@ -532,6 +532,10 @@ class _FakeSession:
             rows = self.watch_rows
             if "watch_events.completed" not in sql:
                 rows = [*rows, *self.incomplete_watch_rows]
+            if "original_watched_at" in sql:
+                # The push also reads a moved play's original time; rows
+                # given as (media_id, watched_at) were never moved.
+                rows = [row if len(row) == 3 else (*row, None) for row in rows]
             return _Result(rows=rows)
         if "FROM ratings" in sql:
             return _Result(rows=self.rating_rows)
