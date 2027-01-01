@@ -2,6 +2,7 @@
 import Base from "../layouts/Base.astro";
 import { api } from "../lib/api";
 import { m } from "../paraglide/messages.js";
+import JustWatchAttribution from "../components/JustWatchAttribution.astro";
 export const prerender = false;
 
 Astro.response.status = 404;
@@ -16,10 +17,8 @@ if (token) {
       api.profile.get(token).catch(() => null),
     ]);
     const hasTmdbKey = !!settings?.has_effective_tmdb_key;
-    const SUPPORTED_PROVIDERS = ["8", "9", "337", "350", "1899", "15"];
-    const userServices = (profileData?.streaming_services ?? []).filter((id: string) => SUPPORTED_PROVIDERS.includes(id));
     const hasMediaServer = !!(settings?.plex_url || settings?.jellyfin_url || settings?.emby_url);
-    canPick = hasTmdbKey && (userServices.length > 0 || hasMediaServer);
+    canPick = hasTmdbKey && (!!profileData?.streaming_services?.length || hasMediaServer);
   } catch { /* fall back to simple 404 */ }
 }
 ---
@@ -85,6 +84,7 @@ if (token) {
           <p id="pick-overview" class="text-zinc-300 text-sm leading-relaxed line-clamp-4"></p>
           <div id="pick-genres" class="flex flex-wrap gap-2"></div>
           <div id="pick-sources" class="flex flex-wrap gap-2"></div>
+          <JustWatchAttribution />
           <div class="flex gap-3 pt-1">
             <button id="pick-again-btn" class="flex items-center gap-2 px-4 py-2.5 bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 font-bold text-sm rounded-xl transition-all active:scale-95 active:opacity-70 cursor-pointer">
               {m.pick_again()}

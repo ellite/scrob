@@ -1,0 +1,15 @@
+---
+// TMDB's watch provider data comes from JustWatch, and TMDB asks for JustWatch
+// to be credited wherever it is shown.
+import { m } from "../paraglide/messages.js";
+
+interface Props {
+  class?: string;
+}
+
+const { class: className = "" } = Astro.props;
+---
+
+<p class={`text-xs text-zinc-500 ${className}`} set:html={m.justwatch_attribution({
+  link: `<a href="https://www.justwatch.com" target="_blank" rel="noopener noreferrer" class="text-zinc-400 hover:text-zinc-200 underline underline-offset-2 transition-colors">JustWatch</a>`,
+})} />

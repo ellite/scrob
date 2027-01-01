@@ -16,6 +16,7 @@ import { ratingPosterUrl } from "../../../lib/posters";
 import { escapeHtml, formatDate, formatRating } from "../../../lib/format";
 import { languageName, movieStatusLabel } from "../../../lib/labels";
 import { m } from "../../../paraglide/messages.js";
+import JustWatchAttribution from "../../../components/JustWatchAttribution.astro";
 export const prerender = false;
 
 const { type, id } = Astro.params;
@@ -364,6 +365,7 @@ const refreshUrl = isEpisode
                     </div>
                   ))}
                 </div>
+                {item.where_to_watch.some((s) => s.type === "streaming") && <JustWatchAttribution class="mt-2" />}
               </div>
             )}
 

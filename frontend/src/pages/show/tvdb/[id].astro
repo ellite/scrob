@@ -3,6 +3,7 @@ import { getViewerTimeZone } from "../../../lib/viewerTimeZone";
 import Base from "../../../layouts/Base.astro";
 import { languageName, showStatusLabel } from "../../../lib/labels";
 import { m } from "../../../paraglide/messages.js";
+import JustWatchAttribution from "../../../components/JustWatchAttribution.astro";
 import ActionBar from "../../../components/ActionBar.astro";
 import WatchStats from "../../../components/WatchStats.astro";
 import TrailerButton from "../../../components/TrailerButton.astro";
@@ -285,6 +286,7 @@ const posterPath = show
                     </div>
                   ))}
                 </div>
+                {show.where_to_watch.some((s) => s.type === "streaming") && <JustWatchAttribution class="mt-2" />}
               </div>
             )}
           </div>

@@ -249,6 +249,7 @@
   "common_see_all": "Alle anzeigen",
   "common_nothing_here_yet": "Hier ist noch nichts.",
   "tvdb_attribution": "Metadaten bereitgestellt von {link}. Bitte ergänze fehlende Informationen oder Korrekturen dort.",
+  "justwatch_attribution": "Streaming-Verfügbarkeit bereitgestellt von {link}.",
   "studio_kind": [
     {
       "declarations": [
@@ -1409,7 +1410,10 @@
   "profile_settings_backfill_desc": "Übersetzte Metadaten für alle Einträge deiner Sammlung und deines Wiedergabeverlaufs auf einmal abrufen.",
   "common_start": "Starten",
   "profile_settings_streaming": "Streamingdienste",
-  "profile_settings_streaming_hint": "Wähle die Dienste aus, die du abonniert hast. Die Seite „Entdecken“ hebt Inhalte hervor, die bei deinen Diensten verfügbar sind.",
+  "profile_settings_streaming_hint": "Wähle die Dienste aus, die du abonniert hast, und die kostenlosen, die du nutzt. Die Liste richtet sich nach dem Land oben, ohne Angabe nach den USA. Anbieter, die Titel nur verleihen oder verkaufen, zählen nicht. Die Seite „Entdecken“ zeigt Reihen für die ersten sechs, die du auswählst.",
+  "profile_settings_streaming_search": "Dienste suchen",
+  "profile_settings_streaming_more": "Alle Dienste anzeigen",
+  "profile_settings_streaming_unlisted": "{service} (nicht in diesem Land)",
   "profile_settings_movie_genres": "Lieblingsgenres bei Filmen",
   "profile_settings_genres_hint": "Wähle die Genres, die dir am besten gefallen. Die Seite „Entdecken“ zeigt eigene Reihen für deine Favoriten.",
   "profile_settings_show_genres": "Lieblingsgenres bei Serien",

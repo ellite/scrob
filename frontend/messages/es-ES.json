@@ -249,6 +249,7 @@
   "common_see_all": "Ver todo",
   "common_nothing_here_yet": "Aún no hay nada aquí.",
   "tvdb_attribution": "Metadatos proporcionados por {link}. Puedes añadir allí la información que falte o hacer correcciones.",
+  "justwatch_attribution": "Disponibilidad en streaming proporcionada por {link}.",
   "studio_kind": [
     {
       "declarations": [
@@ -1408,7 +1409,10 @@
   "profile_settings_backfill_desc": "Recupera de una vez los metadatos traducidos de todos los títulos de tu colección e historial de visionado.",
   "common_start": "Empezar",
   "profile_settings_streaming": "Servicios de streaming",
-  "profile_settings_streaming_hint": "Selecciona los servicios a los que estás suscrito. Descubrir destacará el contenido disponible en tus servicios.",
+  "profile_settings_streaming_hint": "Selecciona los servicios a los que estás suscrito y los gratuitos que utilizas. La lista corresponde al país elegido arriba, o a Estados Unidos si no hay ninguno. Las tiendas que solo alquilan o venden títulos no cuentan. Descubrir muestra filas de los seis primeros que selecciones.",
+  "profile_settings_streaming_search": "Buscar servicios",
+  "profile_settings_streaming_more": "Mostrar todos los servicios",
+  "profile_settings_streaming_unlisted": "{service} (no disponible en este país)",
   "profile_settings_movie_genres": "Géneros de cine favoritos",
   "profile_settings_genres_hint": "Escoge los géneros que más te gustan. Descubrir mostrará secciones dedicadas a tus favoritos.",
   "profile_settings_show_genres": "Géneros de series favoritos",

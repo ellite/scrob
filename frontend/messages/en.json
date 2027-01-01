@@ -249,6 +249,7 @@
   "common_see_all": "See All",
   "common_nothing_here_yet": "Nothing here yet.",
   "tvdb_attribution": "Metadata provided by {link}. Please add missing information or corrections there.",
+  "justwatch_attribution": "Streaming availability provided by {link}.",
   "studio_kind": [
     {
       "declarations": [
@@ -1409,7 +1410,10 @@
   "profile_settings_backfill_desc": "Fetch translated metadata for all items in your collection and watch history at once.",
   "common_start": "Start",
   "profile_settings_streaming": "Streaming Services",
-  "profile_settings_streaming_hint": "Select the services you subscribe to. The Discover page will highlight content available on your services.",
+  "profile_settings_streaming_hint": "Select the services you subscribe to and the free ones you use. The list matches the country chosen above, or the United States if none is set. Stores that only rent or sell titles don't count. The Discover page has rows for the first six you pick.",
+  "profile_settings_streaming_search": "Search services",
+  "profile_settings_streaming_more": "Show all services",
+  "profile_settings_streaming_unlisted": "{service} (not in this country)",
   "profile_settings_movie_genres": "Favourite Movie Genres",
   "profile_settings_genres_hint": "Pick the genres you enjoy most. The Discover page will show dedicated rows for your favourites.",
   "profile_settings_show_genres": "Favourite Show Genres",
