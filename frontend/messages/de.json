@@ -129,6 +129,9 @@
   "drop_hide_failed": "Ausblenden aus „Als Nächstes“ fehlgeschlagen",
   "drop_failed": "Archivieren fehlgeschlagen",
   "drop_undrop_failed": "Wiederaufnahme fehlgeschlagen",
+  "drop_hide_from_explore": "In „Erkunden“ ausblenden",
+  "drop_show_in_explore": "In „Erkunden“ wieder anzeigen",
+  "drop_explore_failed": "Die Anzeige in „Erkunden“ konnte nicht geändert werden",
   "customize_add_no_tags": "Keine Tags gefunden",
   "customize_add_to_sonarr": "Zu Sonarr hinzufügen",
   "customize_add_to_radarr": "Zu Radarr hinzufügen",
@@ -540,6 +543,8 @@
   "filter_dropped": "Archiviert",
   "filter_dropped_option": "Archiviert",
   "filter_not_dropped_option": "Nicht archiviert",
+  "filter_explore_hidden": "In „Erkunden“ ausgeblendet",
+  "filter_explore_hidden_option": "Nur ausgeblendete Titel",
   "filter_status": "Status",
   "explore_tmdb_required_body": [
     {

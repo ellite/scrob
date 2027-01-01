@@ -119,6 +119,9 @@ class _FakeExecResult:
     def first(self):
         return None
 
+    def scalar_one_or_none(self):
+        return None
+
 
 class TmdbListStudioParamsTests(unittest.IsolatedAsyncioTestCase):
     """/media/tmdb/list with network=/company= drives the /network/{id} and
@@ -129,7 +132,7 @@ class TmdbListStudioParamsTests(unittest.IsolatedAsyncioTestCase):
         base = dict(
             type=MediaType.movie, category="popular", page=1, genre=[], year=[],
             min_rating=None, status=None, original_language=None, network=None,
-            company=None, collection=[], watch=[], arr=[], in_list=[], exclude_language=[], exclude_genre=[], my_rating=[], dropped=[],
+            company=None, collection=[], watch=[], arr=[], in_list=[], exclude_language=[], exclude_genre=[], my_rating=[], dropped=[], hidden=[],
             db=SimpleNamespace(execute=AsyncMock(return_value=_FakeExecResult())),
             current_user=SimpleNamespace(id=7),
         )
@@ -190,7 +193,7 @@ class TmdbListExcludeLanguageTests(unittest.IsolatedAsyncioTestCase):
             out = await media_router.get_tmdb_list(
                 type=MediaType.series, category=category, page=1, genre=[], year=[], min_rating=None,
                 status=None, original_language=None, network=None, company=None, collection=[],
-                watch=[], arr=[], in_list=[], exclude_language=exclude, exclude_genre=[], my_rating=[], dropped=[],
+                watch=[], arr=[], in_list=[], exclude_language=exclude, exclude_genre=[], my_rating=[], dropped=[], hidden=[],
                 db=SimpleNamespace(execute=AsyncMock(return_value=_FakeExecResult())),
                 current_user=SimpleNamespace(id=7),
             )
@@ -224,7 +227,7 @@ class TmdbListExcludeGenreTests(unittest.IsolatedAsyncioTestCase):
             await media_router.get_tmdb_list(
                 type=media_type, category="trending", page=1, genre=[], year=[], min_rating=None,
                 status=None, original_language=None, network=None, company=None, collection=[],
-                watch=[], arr=[], in_list=[], exclude_language=[], exclude_genre=exclude, dropped=[],
+                watch=[], arr=[], in_list=[], exclude_language=[], exclude_genre=exclude, dropped=[], hidden=[],
                 db=SimpleNamespace(execute=AsyncMock(return_value=_FakeExecResult())),
                 current_user=SimpleNamespace(id=7),
             )

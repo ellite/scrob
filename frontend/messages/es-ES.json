@@ -129,6 +129,9 @@
   "drop_hide_failed": "No se ha podido ocultar de Próximos episodios",
   "drop_failed": "No se ha podido abandonar",
   "drop_undrop_failed": "No se ha podido recuperar el título abandonado",
+  "drop_hide_from_explore": "Ocultar en Explorar",
+  "drop_show_in_explore": "Mostrar de nuevo en Explorar",
+  "drop_explore_failed": "No se ha podido cambiar la visibilidad en Explorar",
   "customize_add_no_tags": "No se han encontrado etiquetas",
   "customize_add_to_sonarr": "Añadir a Sonarr",
   "customize_add_to_radarr": "Añadir a Radarr",
@@ -540,6 +543,8 @@
   "filter_dropped": "Abandonados",
   "filter_dropped_option": "Abandonados",
   "filter_not_dropped_option": "Sin abandonar",
+  "filter_explore_hidden": "Ocultos en Explorar",
+  "filter_explore_hidden_option": "Solo títulos ocultos",
   "filter_status": "Estado",
   "explore_tmdb_required_body": [
     {

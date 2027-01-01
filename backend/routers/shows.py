@@ -1195,6 +1195,7 @@ async def get_show(
     settings_q = await db.execute(select(UserSettings).where(UserSettings.user_id == effective_user_id))
     _show_settings = settings_q.scalar_one_or_none()
     dropped_show_ids = set(_show_settings.dropped_shows or []) if _show_settings else set()
+    explore_hidden = series_tmdb_id in set(_show_settings.explore_hidden_shows or []) if _show_settings else False
 
     # 1. Try to find locally
     show_result = await db.execute(
@@ -1563,6 +1564,7 @@ async def get_show(
             "watched": state_item.get("watched", False) if state_item else False,
             "rewatch": rewatch_info,
             "dropped": show.id in dropped_show_ids,
+            "explore_hidden": explore_hidden,
             "in_lists": state_item.get("in_lists", []),
             "collection_pct": state_item.get("collection_pct", 0),
             "watch_pct": state_item.get("watch_pct", 0),
@@ -1697,6 +1699,7 @@ async def get_show(
             "adult": data.get("adult", False),
             "in_library": state_item_tmdb.get("collection_pct", 0) > 0,
             "watched": state_item_tmdb.get("watched", False),
+            "explore_hidden": explore_hidden,
             "in_lists": state_item_tmdb.get("in_lists", []),
             "collection_pct": state_item_tmdb.get("collection_pct", 0),
             "is_monitored": state_item_tmdb.get("is_monitored", False),

@@ -779,6 +779,8 @@ export interface MediaItem {
   display_season_number?: number | null;
   display_episode_number?: number | null;
   next_up_hidden?: boolean;
+  // Movie/show detail only (#187) - the title is hidden from Explore.
+  explore_hidden?: boolean;
   // Next Up only (#195): episode 1 of a later season, or a season's last episode.
   next_up_label?: "new_season" | "season_finale" | null;
   // Next Up remaining-content estimate (#170) — released unwatched episodes
@@ -1142,6 +1144,8 @@ export interface Show {
   last_air_date: string | null;
   where_to_watch?: { type: string; name: string; logo: string | null }[];
   rewatch?: ShowRewatch | null;
+  // Hidden from Explore (#187).
+  explore_hidden?: boolean;
 }
 
 export interface ProfileWatchedItem {
@@ -1502,7 +1506,7 @@ export const api = {
     getCompany: (companyId: number, token?: string) =>
       get<StudioHeader>(`/media/company/${companyId}`, undefined, token),
 
-    tmdbList: (params: { type: string; category?: string; page?: number; genre?: string[]; exclude_genre?: string[]; year?: number[]; min_rating?: number; status?: string; collection?: string[]; watch?: string[]; arr?: string[]; my_rating?: number[]; original_language?: string; exclude_language?: string[]; in_list?: string[]; dropped?: string[]; network?: number; company?: number }, token?: string) =>
+    tmdbList: (params: { type: string; category?: string; page?: number; genre?: string[]; exclude_genre?: string[]; year?: number[]; min_rating?: number; status?: string; collection?: string[]; watch?: string[]; arr?: string[]; my_rating?: number[]; original_language?: string; exclude_language?: string[]; in_list?: string[]; dropped?: string[]; hidden?: string[]; network?: number; company?: number }, token?: string) =>
       get<{ results: MediaItem[]; page: number; total_pages: number; total_results: number }>("/media/tmdb/list", params, token),
 
     search: (q: string, type?: string, page: number = 1, year?: number, token?: string, inLibrary?: boolean) =>
