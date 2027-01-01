@@ -13,7 +13,7 @@
 
 ---
 
-Scrob syncs your libraries from **Jellyfin**, **Plex**, **Emby**, **Nuvio**, **ARVIO**, and **Stremio**, tracks your watch history, ratings, and personal lists, and can push watched activity back to connected providers - all from a clean, app-like web interface that installs as a PWA on any device.
+Scrob syncs your libraries from **Jellyfin**, **Plex**, **Emby**, **Silo**, **Nuvio**, **ARVIO**, and **Stremio**, tracks your watch history, ratings, and personal lists, and can push watched activity back to connected providers - all from a clean, app-like web interface that installs as a PWA on any device.
 
 ## Table of Contents
 
@@ -33,6 +33,7 @@ Scrob syncs your libraries from **Jellyfin**, **Plex**, **Emby**, **Nuvio**, **A
   - [Connect Nuvio](#connect-nuvio)
   - [Synchronization Directions](#synchronization-directions)
   - [Scheduling and Limitations](#scheduling-and-limitations)
+- [Silo Synchronization](#silo-synchronization)
 - [Trakt Synchronization](#trakt-synchronization)
 - [Yamtrack / Floppy Import](#yamtrack--floppy-import)
 - [Stremio Synchronization](#stremio-synchronization)
@@ -56,7 +57,7 @@ Scrob syncs your libraries from **Jellyfin**, **Plex**, **Emby**, **Nuvio**, **A
 
 ## Features
 
-- **Multi-source sync**: Import libraries, watched status, and playback progress from Jellyfin, Plex, Emby, Nuvio, and Stremio.
+- **Multi-source sync**: Import libraries, watched status, and playback progress from Jellyfin, Plex, Emby, Silo, Nuvio, and Stremio.
 - **Keep providers in sync**: Keep collection membership, watched status, and playback progress synchronized between media servers, Nuvio, and Stremio. Supports multiple server instances and Nuvio profiles.
 - **Real-time scrobbling**: Webhooks from Jellyfin, Plex, Emby, and Kodi update your watch state as you play - no manual sync needed.
 - **Manual scrobble**: Start a watching session directly from any movie or episode page. Pause, resume, stop, or mark as watched - session progress shows live on the home screen.
@@ -297,7 +298,7 @@ docker run -d \
 ### First Setup
 
 1. Open `http://localhost:7330` and create your account. The first account becomes admin and needs the **setup token**: Scrob prints it to the server log on startup (`docker compose logs scrob`) and stores it in `DATA_DIR/setup-token`, or you can set your own with `SETUP_TOKEN`.
-2. Go to **Settings → General** to add your TMDB Read Access Token, then open **Connections → Media Players** to connect Jellyfin, Plex, Emby, Nuvio, or Stremio.
+2. Go to **Settings → General** to add your TMDB Read Access Token, then open **Connections → Media Players** to connect Jellyfin, Plex, Emby, Silo, Nuvio, or Stremio.
 3. Select which libraries and synchronization directions to enable, then trigger your first sync.
 
 For Nuvio, sign in and select one of the returned profiles. For Stremio, select **Connect Stremio**, then authorize the generated Link code or QR code in your Stremio account. See [Nuvio Cloud Synchronization](#nuvio-cloud-synchronization) and [Stremio Synchronization](#stremio-synchronization) for provider-specific behavior and limitations.
@@ -471,9 +472,36 @@ Ratings are not synchronized with Nuvio.
 
 **Auto Pull** and **Auto Push** can run independently every 15 minutes, 30 minutes, 1 hour, 3 hours, 6 hours, 12 hours, 24 hours, or 48 hours. Nuvio synchronization is polling-based; Nuvio does not use the media-server webhook URLs documented below.
 
-For Plex, Jellyfin, Emby and Nuvio, an Auto Push only sends what changed since the previous push: ratings and watched status the server already received with the same value are skipped, and items that were not found on the server are not searched for again for 24 hours. The **Push** button always reconciles everything, and Auto Push does the same once a week, so a value edited directly on the server is put back within a week at most.
+For Plex, Jellyfin, Emby, Silo and Nuvio, an Auto Push only sends what changed since the previous push: ratings and watched status the server already received with the same value are skipped, and items that were not found on the server are not searched for again for 24 hours. The **Push** button always reconciles everything, and Auto Push does the same once a week, so a value edited directly on the server is put back within a week at most.
 
 Inbound Nuvio identifiers are normalized to TMDB for Scrob's internal matching. Before an outbound push, Scrob resolves those TMDB identifiers to Nuvio-compatible bare IMDb identifiers (`tt...`) and caches the mapping. Unsupported identifiers are skipped rather than attached to the wrong title.
+
+---
+
+## Silo Synchronization
+
+Scrob talks to [Silo](https://siloserver.org) through its native `/api/v2` API. It needs a recent Silo release (tested with 0.24.2); connecting an older server is refused.
+
+### Connect Silo
+
+1. In Silo, create an API key with the scopes `catalog:read`, `watch:read`, `watch:write` and `libraries:read`. A key bound to one profile is enough. Leave out `watch:write` if Scrob should only read, but then keep the **Scrob → Silo** options off.
+2. In Scrob, go to **Connections → Media Players**, add a connection of type **Silo**, and enter the server address and the key.
+3. Press **Test** to load the profiles, choose one, and press **Add**.
+
+### Synchronization Directions
+
+| | Silo → Scrob | Scrob → Silo |
+| --- | --- | --- |
+| Collection | Movies and episodes in the selected libraries | - |
+| Watched status | Items Silo shows as watched, dated by their last watch | Yes, dated when Silo receives it |
+| Ratings | Movies | Movies, rounded to whole numbers |
+| Playback progress | Resume positions | - |
+
+Series, season and episode ratings are not synchronized (Silo has no episode ratings). Silo only reports the latest watch of each movie or series, so earlier replays are not imported. Movies and series that carry only an IMDb or TVDB ID in Silo are looked up on TMDB.
+
+A connection reads Silo on each pull, so set a **Pull interval** to keep it current.
+
+---
 
 ## Trakt Synchronization
 
@@ -614,7 +642,7 @@ When upgrading from a version with per-service lists, the "Trakt - Watchlist", "
 
 Webhooks update your watch history and Continue Watching in real time. Each user's webhook URL is shown in **Connections** next to the relevant integration.
 
-Items Scrob can't match to TMDB (home videos, unmatched library items) are tracked without metadata by default. Turn on **Ignore unmatched items** on a Jellyfin, Plex or Emby connection to skip them in webhooks and syncs instead.
+Items Scrob can't match to TMDB (home videos, unmatched library items) are tracked without metadata by default. Turn on **Ignore unmatched items** on a Jellyfin, Plex, Emby or Silo connection to skip them in webhooks and syncs instead.
 
 ```
 # Jellyfin, Plex, Emby - connection_id is shown in Connections next to each server

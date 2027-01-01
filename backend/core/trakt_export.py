@@ -125,7 +125,7 @@ def parse_trakt_export(content: bytes) -> TraktExportData:
         "episodes": _load_prefixed("comments-episodes"),
     }
 
-    watchlist = _load("lists-watchlist.json")
+    watchlist = _load_prefixed("lists-watchlist")
     lists_meta = _load("lists-lists.json")
 
     # Trakt pages list items over several files once a list passes 250 items:
