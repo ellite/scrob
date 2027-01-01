@@ -171,7 +171,7 @@ class ArrModulesUseTheSharedCacheTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_radarr_serves_expired_snapshot_and_refreshes(self):
         await self._expired_snapshot_served(
-            radarr, {1}, radarr.get_all_movie_tmdb_ids, {1},
+            radarr, ({1}, set()), radarr.get_all_movie_tmdb_ids, {1},
             [{"tmdbId": 2, "monitored": True}], {2})
 
     async def test_sonarr_serves_expired_snapshot_and_refreshes(self):
