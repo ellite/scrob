@@ -19,6 +19,7 @@ from routers.sync import (
     _apply_arvio_playback_progress,
     _apply_arvio_watched_episode,
     _apply_arvio_watched_movie,
+    _parse_arvio_episode_info,
     _parse_arvio_timestamp,
     _run_arvio_sync,
 )
@@ -270,6 +271,37 @@ class ArvioApplyTests(unittest.IsolatedAsyncioTestCase):
             },
             tmdb_api_key=None,
         )
+
+    async def test_apply_arvio_playback_progress_json_string_item(self) -> None:
+        # ARVIO can hand over an item as a JSON string; it must be parsed like the dict.
+        db = AsyncMock()
+        db.add = MagicMock()
+        db.execute = AsyncMock(side_effect=[
+            _Result(scalars=[]),  # Movie search
+            _Result(scalars=[]),  # PlaybackProgress search
+        ])
+
+        added = await _apply_arvio_playback_progress(
+            db,
+            user_id=1,
+            item=json.dumps({
+                "tmdbId": 550,
+                "mediaType": "MOVIE",
+                "progress": 45.0,
+                "resumePositionSeconds": 2700,
+                "durationSeconds": 6000,
+            }),
+            tmdb_api_key=None,
+        )
+        self.assertTrue(added)
+        db.add.assert_called()
+
+    def test_parse_arvio_episode_info_json_string(self) -> None:
+        self.assertEqual(
+            _parse_arvio_episode_info('{"showTmdbId": 1399, "season": 1, "episode": 2}'),
+            (1399, 1, 2),
+        )
+
     async def test_apply_arvio_watched_movie_int_item(self) -> None:
         db = AsyncMock()
         db.add = MagicMock()

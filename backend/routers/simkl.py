@@ -789,7 +789,9 @@ async def _run_simkl_push(user_id: int, job_id: int) -> None:
 
             if settings.simkl_push_watched:
                 watched_result = await db.execute(
-                    select(WatchEvent.media_id).where(WatchEvent.user_id == user_id).distinct()
+                    select(WatchEvent.media_id).where(
+                        WatchEvent.user_id == user_id, WatchEvent.completed == True,
+                    ).distinct()
                 )
                 watched_ids = {row[0] for row in watched_result.all()}
                 all_media_ids |= watched_ids
@@ -885,6 +887,7 @@ async def _run_simkl_push(user_id: int, job_id: int) -> None:
                         db,
                         lambda chunk: select(WatchEvent.media_id).where(
                             WatchEvent.user_id == user_id,
+                            WatchEvent.completed == True,  # Simkl would file a started title as watched
                             WatchEvent.media_id.in_(chunk),
                         ).distinct(),
                         rating_media_ids,
@@ -904,7 +907,7 @@ async def _run_simkl_push(user_id: int, job_id: int) -> None:
                             lambda chunk: select(Show.tmdb_id)
                             .join(Media, Media.show_id == Show.id)
                             .join(WatchEvent, WatchEvent.media_id == Media.id)
-                            .where(WatchEvent.user_id == user_id, Show.tmdb_id.in_(chunk))
+                            .where(WatchEvent.user_id == user_id, WatchEvent.completed == True, Show.tmdb_id.in_(chunk))
                             .distinct(),
                             list(rated_show_tmdb_ids),
                         )

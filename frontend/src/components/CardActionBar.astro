@@ -21,14 +21,14 @@ const watchActive = isSeries ? watchPct > 0 : watched;
 const collectActive = isSeries ? collectionPct > 0 : inLibrary;
 const rated = userRating != null;
 const ratingLabel = rated ? formatRating(userRating) : m.rating_rate();
-const labelCls = "text-[8px] font-bold uppercase tracking-wider leading-none";
+const labelCls = "text-[8px] font-bold uppercase tracking-normal sm:tracking-wider leading-none";
 // With four buttons a word label no longer fits its button (about 40 px on
 // a card), so words become screen-reader text, like the detail page's bar
 // on mobile; numbers (percentages, the rating) stay visible.
 const wordCls = rateable ? "sr-only" : labelCls;
 ---
 
-<div class={`grid ${rateable ? "grid-cols-4" : "grid-cols-3"} flex-shrink-0`}>
+<div class={`grid ${rateable ? "grid-cols-4" : "grid-cols-[auto_auto_auto]"} flex-shrink-0`}>
   <!-- Watched (green) -->
   <button
     data-action="watched"

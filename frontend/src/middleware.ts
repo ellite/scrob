@@ -3,6 +3,7 @@ import { api } from "./lib/api";
 import { paraglideMiddleware } from "./paraglide/server.js";
 import { cookieMaxAge, cookieName, isLocale } from "./paraglide/runtime.js";
 import { setAccountLocale, withRequestRegion } from "./lib/ui-locale";
+import { hasProxyCredentials } from "./lib/proxyCredentials";
 
 const PUBLIC_ROUTES = ["/login", "/register", "/logout", "/oidc-callback", "/oidc-start", "/link", "/site.webmanifest", "/favicon.ico", "/favicon.svg", "/apple-touch-icon.png", "/sw.js", "/offline.html"];
 // /api/proxy/auth/device/code and /device/token are the RFC 8628 endpoints a
@@ -74,20 +75,19 @@ export const onRequest = defineMiddleware(async (context, next) => {
   const token = context.cookies.get("token")?.value;
   const { pathname } = context.url;
 
-  // Requests to the backend proxy carrying a Scrob API key (header or query
-  // param) skip the cookie/JWT gate below — the proxy forwards the key as-is
-  // (see api/proxy/[...path].ts) and the backend's own per-endpoint auth
-  // dependency decides whether that key is accepted for the route.
-  const hasApiKey =
-    pathname.startsWith("/api/proxy/") &&
-    (context.request.headers.get("X-Api-Key") !== null || context.url.searchParams.has("api_key"));
+  // Requests to the backend proxy carrying a Scrob API key or a Bearer access
+  // token (e.g. a device-code grant token, #331) skip the cookie/JWT gate
+  // below — the proxy forwards the credential as-is (see api/proxy/[...path].ts)
+  // and the backend's own per-endpoint auth dependency decides whether it is
+  // accepted for the route.
+  const hasProxyCredential = hasProxyCredentials(context.url, context.request.headers);
 
   // Skip auth for static assets and public routes
   const isStaticAsset = /\.(js|css|woff2?|ico|png|svg|webp|jpg|jpeg|webmanifest|json|xml)$/.test(pathname);
   const isAdminOnlyRoute = ADMIN_ONLY_ROUTES.includes(pathname);
   const isPublicRoute =
     !isAdminOnlyRoute &&
-    (hasApiKey || isStaticAsset || PUBLIC_ROUTES.includes(pathname) || PUBLIC_PREFIXES.some(p => pathname.startsWith(p)));
+    (hasProxyCredential || isStaticAsset || PUBLIC_ROUTES.includes(pathname) || PUBLIC_PREFIXES.some(p => pathname.startsWith(p)));
 
   // Anonymous access to any of these read-only pages is allowed only when the
   // admin has enabled logged-out navigation (Admin Settings) and a global
