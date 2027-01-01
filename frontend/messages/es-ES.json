@@ -25,6 +25,7 @@
   "nav_dropped": "Abandonados",
   "nav_profile_settings": "Ajustes del perfil",
   "nav_connections": "Conexiones",
+  "nav_diagnostics": "Diagnóstico",
   "nav_settings": "Ajustes",
   "nav_admin": "Administración",
   "nav_requests": "Solicitudes",
@@ -2425,6 +2426,71 @@
   "lists_import_job_lost": "Se ha perdido el seguimiento de la importación. Puede que el servidor se haya reiniciado. Revisa la lista y vuelve a importar para añadir lo que falte.",
   "settings_episode_order_saved_tvdb": "Las series nuevas usarán el orden de TVDB. Para las que ya tienes, usa «Aplicar a todas las series existentes».",
   "settings_episode_order_saved_tmdb": "Las series nuevas usarán el orden de TMDB.",
+  "diag_intro": "Tus tareas de sincronización más recientes. La lista se actualiza cada pocos segundos mientras hay una sincronización en curso y, si no, aproximadamente una vez por minuto. Las advertencias y los errores siguen visibles aquí cuando termina una tarea.",
+  "diag_empty": "Aún no hay tareas de sincronización.",
+  "diag_load_failed": "No se han podido cargar las tareas de sincronización ({error}).",
+  "diag_job_title": "{source} · {type}",
+  "diag_type_pull": "Importar",
+  "diag_type_push": "Exportar",
+  "diag_warnings_total": "{count} elementos en total",
+  "diag_type_import": "Importación de archivo",
+  "diag_type_heal": "Reparación de metadatos",
+  "diag_type_episode_order": "Orden de los episodios",
+  "diag_type_episode_order_bulk": "Orden de los episodios (varias series)",
+  "diag_status_pending": "Pendiente",
+  "diag_status_running": "En curso",
+  "diag_status_completed": "Completada",
+  "diag_status_failed": "Fallida",
+  "diag_status_cancelled": "Cancelada",
+  "diag_started": "Inicio: {time}",
+  "diag_updated": "actualizado: {time}",
+  "diag_errors": [
+    {
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
+      "match": {
+        "countPlural=one": "{count} error",
+        "countPlural=other": "{count} errores",
+        "countPlural=*": "{count} errores"
+      }
+    }
+  ],
+  "diag_warnings_count": [
+    {
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
+      "match": {
+        "countPlural=one": "{count} advertencia",
+        "countPlural=other": "{count} advertencias",
+        "countPlural=*": "{count} advertencias"
+      }
+    }
+  ],
+  "diag_progress": "{processed} / {total}",
+  "diag_warn_untitled": "Sin título",
+  "diag_warn_failed": "error",
+  "diag_warn_season_not_on_tmdb": "{show}, temporada {season}: no está en TMDB ({episodes})",
+  "diag_warn_not_on_server": "{head}: no está en este servidor",
+  "diag_warn_reason_line": "{head}: {reason}",
+  "diag_warn_push_failed": "{head}: {reason}",
+  "diag_warn_push_failed_action": "{head} · {action}: {reason}",
+  "diag_warn_matched": "{head}: identificado",
+  "diag_warn_matched_to": "{head}: asociado a {show}",
+  "diag_warn_matched_to_tvdb": "{head}: asociado a {show} (TVDB {tvdb})",
+  "diag_warn_matched_via_tvdb": "{head}: identificado mediante TVDB {tvdb}",
+  "diag_warn_group_not_on_server": "{series}: {episodes} no están en este servidor",
+  "diag_warn_group": "{series}: {episodes} · {reason}",
+  "diag_warn_group_action": "{series}: {episodes} · {action}: {reason}",
   "settings_display_rating_source": "Fuente de las puntuaciones",
   "settings_display_rating_source_description": "Elige qué puntuación se muestra en los carteles y las fichas. Las fuentes distintas de TMDB se consultan a través de MDBList. Si un título carece de puntuación allí, se muestra la de TMDB.",
   "settings_display_rating_source_needs_key": "Se necesita una clave de la API de MDBList. Añádela en {link}. Hasta entonces solo se mostrará la puntuación de TMDB.",
