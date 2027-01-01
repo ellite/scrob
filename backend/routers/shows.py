@@ -2,6 +2,7 @@ import asyncio
 import httpx
 import time
 from datetime import datetime, date, timezone
+from typing import Annotated
 from pydantic import BaseModel
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -60,6 +61,8 @@ from core.enrichment import (
     unreferenced_media_ids,
 )
 from core.identity import find_media, link_show_ids
+from core.media_runtime import effective_runtime_expression
+from core.range_filter import NO_RANGE, my_rating_range, range_clauses, rating_range, runtime_range, year_clauses, year_range
 from core.watch_stats import WatchStats, get_watch_stats
 from core.rewatch import (
     capped_season_episode_counts,
@@ -324,6 +327,16 @@ async def list_shows(
     # in_list = in|out: membership of any of the user's lists (#255;
     # season-level list items live on the same series Media row and count too).
     in_list: str | None = Query(None),
+    # Range sliders (core.range_filter). Annotated so direct calls get None.
+    year_from: Annotated[int | None, Query(ge=1, le=9999)] = None,
+    year_to: Annotated[int | None, Query(ge=1, le=9999)] = None,
+    rating_from: Annotated[float | None, Query(ge=0, le=10, allow_inf_nan=False)] = None,
+    rating_to: Annotated[float | None, Query(ge=0, le=10, allow_inf_nan=False)] = None,
+    # Episode runtime: the average runtime of the show's episodes.
+    runtime_from: Annotated[int | None, Query(ge=0, le=10000)] = None,
+    runtime_to: Annotated[int | None, Query(ge=0, le=10000)] = None,
+    my_rating_from: Annotated[int | None, Query(ge=1, le=10)] = None,
+    my_rating_to: Annotated[int | None, Query(ge=1, le=10)] = None,
 ):
     offset = (page - 1) * page_size
 
@@ -381,6 +394,23 @@ async def list_shows(
         ]))
     if year:
         base_query = base_query.where(or_(*[ShowModel.first_air_date.like(f'{y}%') for y in year]))
+    if clauses := year_clauses(ShowModel.first_air_date, year_range(year_from, year_to)):
+        base_query = base_query.where(*clauses)
+    if clauses := range_clauses(ShowModel.tmdb_rating, rating_range(rating_from, rating_to)):
+        base_query = base_query.where(*clauses)
+    if (runtime_bounds := runtime_range(runtime_from, runtime_to)) != NO_RANGE:
+        # Episodes often carry their runtime only in tmdb_data['runtime'];
+        # same coalesce as Next Up's average runtime (routers/history.py).
+        average_episode_runtime = (
+            select(func.avg(effective_runtime_expression()))
+            .where(
+                Media.show_id == ShowModel.id,
+                Media.media_type == MediaType.episode,
+            )
+            .correlate(ShowModel)
+            .scalar_subquery()
+        )
+        base_query = base_query.where(*range_clauses(average_episode_runtime, runtime_bounds))
     if status:
         base_query = base_query.where(ShowModel.status.in_(status))
     watched_states = set(watched)
@@ -431,6 +461,8 @@ async def list_shows(
     )
     if my_rating:
         base_query = base_query.where(my_rating_value_sql(user_rating).in_(my_rating))
+    if clauses := range_clauses(my_rating_value_sql(user_rating), my_rating_range(my_rating_from, my_rating_to)):
+        base_query = base_query.where(*clauses)
 
     # Count total
     count_query = select(func.count()).select_from(base_query.subquery())

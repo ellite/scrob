@@ -269,6 +269,7 @@ async def enrich_media(
                 ],
                 "tagline": data.get("tagline"),
                 "status": data.get("status"),
+                "original_language": data.get("original_language"),
                 "adult": data.get("adult", False),
                 "release_dates": _extract_release_dates((data.get("release_dates") or {}).get("results", [])),
                 "has_mid_credits_scene": has_mid_credits_scene,
@@ -297,6 +298,7 @@ async def enrich_media(
                 ],
                 "tagline": data.get("tagline"),
                 "status": data.get("status"),
+                "original_language": data.get("original_language"),
                 "adult": data.get("adult", False),
                 "external_ids": data.get("external_ids", {}),
             }

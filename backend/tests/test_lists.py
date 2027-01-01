@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, patch
 os.environ.setdefault("SECRET_KEY", "test-secret")
 os.environ.setdefault("DATABASE_URL", "postgresql+asyncpg://test:test@localhost/test")
 
+import httpx
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.ext.compiler import compiles
@@ -70,6 +71,178 @@ class ParseTmdbListIdTests(unittest.TestCase):
         self.assertIsNone(lists._parse_tmdb_list_id("not a list at all"))
         self.assertIsNone(lists._parse_tmdb_list_id(""))
         self.assertIsNone(lists._parse_tmdb_list_id("the-marvel-universe"))
+
+
+class FormatItemTests(unittest.TestCase):
+    def _media(self, **fields) -> dict:
+        from datetime import datetime
+        from models.base import MediaType
+        from models.media import Media
+
+        item = ListItem(id=1, list_id=1, added_at=datetime(2027, 1, 1), sort_order=0)
+        item.media = Media(id=1, tmdb_id=5, media_type=MediaType.movie, title="A Movie", **fields)
+        return lists._format_item(item)["media"]
+
+    def test_carries_what_the_list_filters_need(self) -> None:
+        media = self._media(runtime=95, tmdb_data={"genres": ["Action", "Drama"], "status": "Released", "original_language": "fr"})
+        self.assertEqual((media["runtime"], media["genres"]), (95, ["Action", "Drama"]))
+        self.assertEqual((media["status"], media["original_language"]), ("Released", "fr"))
+
+    def test_items_without_details_have_no_genres(self) -> None:
+        for tmdb_data in (None, {}, {"genres": None}):
+            media = self._media(tmdb_data=tmdb_data)
+            self.assertEqual((media["runtime"], media["genres"]), (None, []))
+
+    def test_an_episode_has_its_shows_genres(self) -> None:
+        from datetime import datetime
+        from models.base import MediaType
+        from models.media import Media
+        from models.show import Show
+
+        for genres in (["Drama"], [{"id": 18, "name": "Drama"}]):
+            item = ListItem(id=1, list_id=1, added_at=datetime(2027, 1, 1), sort_order=0)
+            item.media = Media(id=1, tmdb_id=5, media_type=MediaType.episode, title="Pilot", runtime=50, tmdb_data={"runtime": 50})
+            item.media.show = Show(id=1, tmdb_id=7, title="A Show", status="Ended", tmdb_data={"genres": genres})
+            media = lists._format_item(item)["media"]
+            self.assertEqual((media["genres"], media["status"]), (["Drama"], "Ended"))
+
+
+MOVIE = {"id": 5, "title": "A Movie", "runtime": 95, "original_language": "fr", "genres": [{"id": 35, "name": "Comedy"}]}
+
+
+class AddListItemDetailsTests(unittest.IsolatedAsyncioTestCase):
+    """Titles on a list need their runtime, genres and language for the list's filters."""
+
+    async def asyncSetUp(self) -> None:
+        import models  # noqa: F401 - registers every table on Base.metadata
+        from models.base import Base
+        from models.users import User
+
+        self.engine = create_async_engine(
+            "sqlite+aiosqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool,
+        )
+        self.addAsyncCleanup(self.engine.dispose)
+        async with self.engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        self.Session = async_sessionmaker(self.engine, expire_on_commit=False)
+        async with self.Session() as db:
+            db.add(User(id=1, email="a@test.local", username="a", api_key="key-a", password_hash="x"))
+            db.add(ListModel(id=1, user_id=1, name="Mine"))
+            await db.commit()
+
+    async def _add(self, media_type, **tmdb_answers) -> dict:
+        async with self.Session() as db:
+            with patch("routers.media.get_user_tmdb_key", AsyncMock(return_value="fake-key")), \
+                 patch.multiple("core.tmdb", **{name: AsyncMock(**answer) for name, answer in tmdb_answers.items()}):
+                item = await lists.add_list_item(
+                    1, lists.ListItemAdd(tmdb_id=5, media_type=media_type), db=db, current_user=SimpleNamespace(id=1),
+                )
+        return item["media"]
+
+    async def test_new_movie(self) -> None:
+        media = await self._add("movie", get_movie={"return_value": MOVIE})
+        self.assertEqual((media["runtime"], media["genres"]), (95, ["Comedy"]))
+
+    async def test_new_show(self) -> None:
+        show = {"id": 5, "name": "A Show", "genres": [{"id": 18, "name": "Drama"}]}
+        media = await self._add("series", get_show={"return_value": show})
+        self.assertEqual(media["genres"], ["Drama"])
+
+    async def _known_movie_on_the_list(self, listed: bool, tmdb_data: dict | None = None) -> None:
+        from models.base import MediaType
+        from models.media import Media
+
+        async with self.Session() as db:
+            db.add(Media(id=9, tmdb_id=5, media_type=MediaType.movie, title="My Title", tmdb_data=tmdb_data))
+            if listed:
+                db.add(ListItem(list_id=1, media_id=9))
+            await db.commit()
+
+    async def test_known_movie_without_details_gets_them_when_added(self) -> None:
+        await self._known_movie_on_the_list(listed=False)
+        media = await self._add("movie", get_movie={"return_value": MOVIE})
+        self.assertEqual((media["id"], media["runtime"], media["genres"]), (9, 95, ["Comedy"]))
+
+    async def _open_the_list(self) -> dict:
+        # The test's sessions share one connection, so the background work waits until this one is closed.
+        background = []
+        async with self.Session() as db:
+            with patch.object(lists.asyncio, "create_task", background.append):
+                result = await lists.get_list(1, db=db, current_user=await db.get(lists.User, 1))
+        for work in background:
+            await work
+        return result["items"][0]["media"]
+
+    async def _open_twice(self, get_movie: AsyncMock) -> dict:
+        with patch("routers.media.get_user_tmdb_key", AsyncMock(return_value="fake-key")), \
+             patch("routers.media.check_tmdb_key", return_value=True), \
+             patch("db.AsyncSessionLocal", self.Session), patch("core.tmdb.get_movie", get_movie):
+            self.assertIsNone((await self._open_the_list())["original_language"])
+            return await self._open_the_list()
+
+    async def test_opening_a_list_completes_older_titles_once(self) -> None:
+        await self._known_movie_on_the_list(listed=True)
+        get_movie = AsyncMock(return_value=MOVIE)
+        media = await self._open_twice(get_movie)
+        self.assertEqual((media["runtime"], media["genres"], media["original_language"]), (95, ["Comedy"], "fr"))
+        get_movie.assert_awaited_once()
+
+    async def test_details_that_once_failed_to_load_are_completed_too(self) -> None:
+        # Enrichment leaves an empty dict behind when TMDB is down.
+        await self._known_movie_on_the_list(listed=True, tmdb_data={})
+        media = await self._open_twice(AsyncMock(return_value=MOVIE))
+        self.assertEqual((media["runtime"], media["genres"], media["original_language"]), (95, ["Comedy"], "fr"))
+
+    async def test_a_show_whose_row_has_everything_is_not_asked_about(self) -> None:
+        from models.base import MediaType
+        from models.media import Media
+        from models.show import Show
+
+        async with self.Session() as db:
+            db.add(Show(id=1, tmdb_id=7, title="A Show", tmdb_data={"genres": ["Drama"], "original_language": "da"}))
+            db.add(Media(id=1, tmdb_id=7, media_type=MediaType.series, title="A Show", tmdb_rating=8.0))
+            db.add(ListItem(list_id=1, media_id=1))
+            await db.commit()
+        get_show = AsyncMock()
+        with patch("routers.media.get_user_tmdb_key", AsyncMock(return_value="fake-key")), \
+             patch("routers.media.check_tmdb_key", return_value=True), \
+             patch("db.AsyncSessionLocal", self.Session), patch("core.tmdb.get_show", get_show):
+            self.assertEqual((await self._open_the_list())["original_language"], "da")
+        get_show.assert_not_awaited()
+
+    async def test_a_title_that_only_lacks_its_language_keeps_everything_else(self) -> None:
+        await self._known_movie_on_the_list(listed=True, tmdb_data={"genres": ["Drama"]})
+        media = await self._open_twice(AsyncMock(return_value=MOVIE))
+        self.assertEqual((media["title"], media["genres"], media["original_language"]), ("My Title", ["Drama"], "fr"))
+
+    async def test_a_title_tmdb_no_longer_has_is_not_asked_about_again(self) -> None:
+        await self._known_movie_on_the_list(listed=True, tmdb_data={"genres": ["Drama"]})
+        gone = httpx.HTTPStatusError("gone", request=httpx.Request("GET", "http://tmdb"), response=httpx.Response(404))
+        get_movie = AsyncMock(side_effect=gone)
+        self.assertIsNone((await self._open_twice(get_movie))["original_language"])
+        get_movie.assert_awaited_once()
+
+    async def test_an_outage_is_tried_again_on_the_next_visit(self) -> None:
+        await self._known_movie_on_the_list(listed=True, tmdb_data={"genres": ["Drama"]})
+        get_movie = AsyncMock(side_effect=[RuntimeError("down"), MOVIE])
+        await self._open_twice(get_movie)
+        self.assertEqual((await self._open_the_list())["original_language"], "fr")
+
+    async def test_a_show_without_details_of_its_own_has_its_show_rows_genres(self) -> None:
+        # Shows known only to TheTVDB keep their details on the Show row.
+        from models.base import MediaType
+        from models.media import Media
+        from models.show import Show
+
+        async with self.Session() as db:
+            db.add(Show(id=1, tvdb_id=7, title="A Show", status="Ended", tmdb_data={"genres": ["Drama"], "original_language": "da"}))
+            db.add(Media(id=1, tvdb_id=7, media_type=MediaType.series, title="A Show"))
+            db.add(ListItem(list_id=1, media_id=1))
+            await db.commit()
+            user = await db.get(lists.User, 1)
+            result = await lists.get_list(1, db=db, current_user=user)
+        media = result["items"][0]["media"]
+        self.assertEqual((media["genres"], media["status"], media["original_language"]), (["Drama"], "Ended", "da"))
 
 
 class ImportTmdbListTests(unittest.IsolatedAsyncioTestCase):
