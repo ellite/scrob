@@ -8,7 +8,7 @@ import { spoiler } from "../lib/spoilers";
 import CardActionBar from "../components/CardActionBar.astro";
 import { resolveHomeSections, type HomeSectionKey } from "../lib/homeSections";
 import { api, type ContinueWatchingItem, type MediaItem, tmdbImageUrl } from "../lib/api";
-import { formatEpisodesLeft } from "../lib/media-format";
+import { formatEpisodesLeft, nextUpLabel } from "../lib/media-format";
 import { episodeHref } from "../lib/episodeHref";
 import { m } from "../paraglide/messages.js";
 import { formatRating } from "../lib/format";
@@ -207,6 +207,7 @@ const discoverBackdropUrl = discoverPick?.backdrop_path
     const episodeLabel = hero.season_number != null && hero.episode_number != null
       ? m.home_episode_label({ season: hero.season_number, episode: hero.episode_number })
       : null;
+    const heroStatus = nextUpLabel(hero.next_up_label);
     const rawBackdrop = hero.backdrop_path || hero.show_backdrop_path;
     const heroBackdrop = tmdbImageUrl(rawBackdrop, "w1280");
     return (
@@ -241,6 +242,11 @@ const discoverBackdropUrl = discoverPick?.backdrop_path
               {episodeLabel && (
                 <span class="inline-block text-xs font-bold uppercase tracking-widest text-blue-400 bg-blue-500/10 border border-blue-500/20 px-3 py-1 rounded-full mb-3">
                   {episodeLabel}
+                </span>
+              )}
+              {heroStatus && (
+                <span class={`inline-block text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border whitespace-nowrap mb-3 backdrop-blur-sm ${episodeLabel ? "ml-2" : ""} ${heroStatus.classes}`}>
+                  {heroStatus.text}
                 </span>
               )}
               <h3 class="text-2xl sm:text-4xl font-black text-zinc-100 leading-tight mb-1 drop-shadow-lg group-hover:text-blue-200 transition-colors">
@@ -496,14 +502,14 @@ const discoverBackdropUrl = discoverPick?.backdrop_path
                 <div data-ext-kind="${isSeries ? 'show' : 'movie'}" data-ext-id="${esc(String(item.tmdb_id ?? ''))}" class="ext-rate ${rating ? '' : 'hidden '}absolute top-2 left-2 bg-black/80 backdrop-blur-md text-yellow-400 text-[10px] font-black px-2 py-0.5 rounded-full shadow-lg border border-zinc-800 flex items-center gap-1">${rating ? `<span class="text-xs leading-none">★</span> ${esc(rating)}` : ''}</div>
               </div>
             </a>
-            ${hasUser ? `<div class="grid grid-cols-3 flex-shrink-0">
+            ${hasUser ? `<div class="grid grid-cols-[auto_auto_auto] flex-shrink-0">
               <button data-action="watched" data-watched="${watched}" data-watch-pct="${watchPct}" data-state="${watchActive ? 'active' : 'inactive'}"
                 title="${esc(isSeries ? m.watch_pct_watched({ pct: watchPct }) : (watched ? m.watch_mark_unwatched() : m.watch_mark_watched()))}"
                 class="flex flex-col items-center justify-center gap-1 py-2.5 transition-all cursor-pointer border-r border-zinc-800/60 hover:brightness-125 ${watchActive ? 'bg-green-500/20 text-green-400' : 'bg-zinc-900 text-zinc-400 hover:bg-green-500/10 hover:text-green-500'}">
                 <svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                   <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3" fill="${watchActive ? 'currentColor' : 'none'}"/>
                 </svg>
-                <span class="text-[8px] font-bold uppercase tracking-wider leading-none">${isSeries ? `${watchPct}%` : esc(m.card_watched())}</span>
+                <span class="text-[8px] font-bold uppercase tracking-normal sm:tracking-wider leading-none">${isSeries ? `${watchPct}%` : esc(m.card_watched())}</span>
               </button>
               <button data-action="list" data-in-lists="${esc(JSON.stringify(inLists))}" data-state="${inLists.length > 0 ? 'active' : 'inactive'}" title="${esc(m.list_popover_title())}"
                 class="flex flex-col items-center justify-center gap-1 py-2.5 transition-all cursor-pointer border-r border-zinc-800/60 hover:brightness-125 ${inLists.length > 0 ? 'bg-sky-500/20 text-sky-400' : 'bg-zinc-900 text-zinc-400 hover:bg-sky-500/10 hover:text-sky-400'}">
@@ -511,7 +517,7 @@ const discoverBackdropUrl = discoverPick?.backdrop_path
                   <line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/>
                   <line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/>
                 </svg>
-                <span class="text-[8px] font-bold uppercase tracking-wider leading-none">${esc(m.card_lists())}</span>
+                <span class="text-[8px] font-bold uppercase tracking-normal sm:tracking-wider leading-none">${esc(m.card_lists())}</span>
               </button>
               <button data-action="collected" data-in-library="${inLibrary}" data-collection-pct="${collectionPct}" data-state="${(inLibrary || collectionPct > 0) ? 'active' : 'inactive'}"
                 title="${esc(isSeries ? m.collection_pct_in_library({ pct: collectionPct }) : (inLibrary ? m.collection_in_collection() : m.collection_add()))}"
@@ -523,7 +529,7 @@ const discoverBackdropUrl = discoverPick?.backdrop_path
                   <path d="M15 22v-4a3 3 0 0 0-6 0v4"/>
                   <path d="M2 7h20"/>
                 </svg>
-                <span class="text-[8px] font-bold uppercase tracking-wider leading-none">${isSeries ? `${collectionPct}%` : esc(m.card_collected())}</span>
+                <span class="text-[8px] font-bold uppercase tracking-normal sm:tracking-wider leading-none">${isSeries ? `${collectionPct}%` : esc(m.card_collected())}</span>
               </button>
             </div>` : ''}
             <a href="${esc(href)}" class="block p-3 bg-gradient-to-b from-zinc-900 to-zinc-950 flex-1">

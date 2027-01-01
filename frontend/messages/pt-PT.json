@@ -909,6 +909,8 @@
   ],
   "history_delete_selected_body": "Isto remove-os do seu histórico de visualização. Não pode ser anulado.",
   "history_delete_selected_failed": "Falhou - tentar de novo",
+  "history_redate_selected": "Alterar data",
+  "history_redate_selected_title": "Nova data para as entradas selecionadas",
   "dropped_page_title": "Abandonados",
   "dropped_summary": [
     {
@@ -953,6 +955,8 @@
   "next_up_empty": "Nada para ver a seguir.",
   "next_up_empty_hint": "Comece a ver uma série para ver aqui os seus próximos episódios.",
   "next_up_restore": "Repor em Seguintes",
+  "next_up_label_new_season": "Nova temporada",
+  "next_up_label_season_finale": "Final de temporada",
   "next_up_hide_or_drop": "Ocultar ou abandonar esta série",
   "next_up_refresh_progress": [
     {
@@ -2114,6 +2118,10 @@
   "conn_search_for_the_correct_tmdb_movie": "Procure o filme correto no TMDB",
   "conn_provider_email": "Email do {provider}",
   "conn_provider_profile": "Perfil do {provider}",
+  "conn_silo_key_hint": "Crie a chave no Silo com os âmbitos catalog:read, watch:read, watch:write e libraries:read.",
+  "conn_silo_test_to_load_profiles": "Prima Testar para carregar os perfis",
+  "conn_silo_choose_profile": "Escolha o perfil do Silo a sincronizar e prima Adicionar novamente.",
+  "conn_silo_live_hint": "O Silo é lido em cada importação, por isso defina um intervalo de importação para o manter atualizado.",
   "conn_provider_password": "Palavra-passe do {provider}",
   "conn_item_collection_status": "estado da coleção",
   "conn_item_watched_status": "estado de visualização",

@@ -909,6 +909,8 @@
   ],
   "history_delete_selected_body": "Elles seront retirées de votre historique de visionnage. Cette action est irréversible.",
   "history_delete_selected_failed": "Échec - réessayer",
+  "history_redate_selected": "Changer la date",
+  "history_redate_selected_title": "Nouvelle date pour les entrées sélectionnées",
   "dropped_page_title": "Abandonnés",
   "dropped_summary": [
     {
@@ -953,6 +955,8 @@
   "next_up_empty": "Rien à regarder pour le moment.",
   "next_up_empty_hint": "Commencez une série pour voir vos prochains épisodes ici.",
   "next_up_restore": "Remettre dans « À suivre »",
+  "next_up_label_new_season": "Nouvelle saison",
+  "next_up_label_season_finale": "Final de saison",
   "next_up_hide_or_drop": "Masquer ou abandonner cette série",
   "next_up_refresh_progress": [
     {
@@ -2114,6 +2118,10 @@
   "conn_search_for_the_correct_tmdb_movie": "Rechercher le bon film sur TMDB",
   "conn_provider_email": "E-mail {provider}",
   "conn_provider_profile": "Profil {provider}",
+  "conn_silo_key_hint": "Créez la clé dans Silo avec les portées catalog:read, watch:read, watch:write et libraries:read.",
+  "conn_silo_test_to_load_profiles": "Appuyez sur Tester pour charger les profils",
+  "conn_silo_choose_profile": "Choisissez le profil Silo à synchroniser, puis appuyez de nouveau sur Ajouter.",
+  "conn_silo_live_hint": "Silo est lu à chaque récupération : définissez un intervalle de récupération pour rester à jour.",
   "conn_provider_password": "Mot de passe {provider}",
   "conn_item_collection_status": "état de la collection",
   "conn_item_watched_status": "état de visionnage",
