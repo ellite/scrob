@@ -537,6 +537,7 @@
   "filter_lists": "Listen",
   "filter_in_a_list": "In einer Liste",
   "filter_not_in_a_list": "In keiner Liste",
+  "filter_missing_episodes": "Mit fehlenden Folgen",
   "filter_dropped": "Archiviert",
   "filter_dropped_option": "Archiviert",
   "filter_not_dropped_option": "Nicht archiviert",
