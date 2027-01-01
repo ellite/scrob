@@ -1,5 +1,5 @@
 from typing import Generator, Optional
-from fastapi import Depends, Header, HTTPException, Query, status
+from fastapi import Depends, Header, HTTPException, Query, Request, status
 from fastapi.security import OAuth2PasswordBearer
 import jwt
 from jwt import PyJWTError
@@ -18,8 +18,11 @@ import schemas
 # tokens are deliberately weaker than a full session: they authorize data
 # operations (history, lists, ratings) but are rejected outright by
 # get_current_user, which guards account/security endpoints (password, email,
-# 2FA, API key, connections, account deletion, admin).
+# 2FA, API key, connections, account deletion, admin). A "read" scope token is
+# further limited to safe HTTP methods (see get_optional_user).
 DEVICE_TOKEN_TYPE = "device"
+DEVICE_TOKEN_SCOPES = ("read", "write")
+_READ_ONLY_METHODS = ("GET", "HEAD", "OPTIONS")
 
 
 async def _user_from_device_grant(db: AsyncSession, payload: dict) -> Optional[User]:
@@ -108,6 +111,7 @@ async def require_admin(current_user: User = Depends(get_current_user)) -> User:
 
 
 async def get_optional_user(
+    request: Request,
     db: AsyncSession = Depends(get_db),
     token: Optional[str] = Depends(oauth2_scheme_optional)
 ) -> Optional[User]:
@@ -118,6 +122,22 @@ async def get_optional_user(
         if payload.get("type") == "2fa_pending":
             return None
         if payload.get("type") == DEVICE_TOKEN_TYPE:
+            scope = payload.get("scope")
+            if scope not in DEVICE_TOKEN_SCOPES:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Unsupported access token scope",
+                )
+            # A read-scoped device token may look but not change anything.
+            # User-initiated writes (history, ratings, lists, ...) all use
+            # non-safe methods, so gating on the method here covers them
+            # without touching each router. GET handlers that only refresh
+            # cached metadata stay allowed.
+            if scope == "read" and request.method.upper() not in _READ_ONLY_METHODS:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="This access token is read-only",
+                )
             return await _user_from_device_grant(db, payload)
         user_id_val = payload.get("sub")
         if user_id_val is None:
@@ -150,6 +170,37 @@ async def get_current_user_or_api_key(
         user = result.scalar_one_or_none()
         if user:
             return user
+
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Could not validate credentials",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+
+async def get_session_or_api_key_user(
+    db: AsyncSession = Depends(get_db),
+    token: Optional[str] = Depends(oauth2_scheme_optional),
+    api_key: Optional[str] = Query(None, description="Scrob API key, as an alternative to a JWT Bearer token"),
+    x_api_key: Optional[str] = Header(None, alias="X-Api-Key"),
+) -> tuple[User, bool]:
+    """For endpoints that serve an API key less than a login session. Returns
+    (user, is_session). Unlike get_current_user_or_api_key, a device-grant
+    token is refused, as get_current_user refuses it."""
+    if token:
+        try:
+            return await get_current_user(db, token), True
+        except HTTPException as exc:
+            # 401 is a stale or unreadable token, so a key may still apply.
+            if exc.status_code != status.HTTP_401_UNAUTHORIZED:
+                raise
+
+    key = api_key or x_api_key
+    if key:
+        result = await db.execute(select(User).where(User.api_key == key))
+        user = result.scalar_one_or_none()
+        if user:
+            return user, False
 
     raise HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,

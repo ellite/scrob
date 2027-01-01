@@ -11,7 +11,7 @@ import CastCrewSection from "../../../components/CastCrewSection.astro";
 import VideoPlayer from "../../../components/VideoPlayer.astro";
 import ManualScrobble from "../../../components/ManualScrobble.astro";
 import TrailerButton from "../../../components/TrailerButton.astro";
-import { api, type MediaItem } from "../../../lib/api";
+import { api, tmdbImageUrl, type MediaItem } from "../../../lib/api";
 import { ratingPosterUrl } from "../../../lib/posters";
 import { escapeHtml, formatDate, formatRating } from "../../../lib/format";
 import { languageName, movieStatusLabel } from "../../../lib/labels";
@@ -41,7 +41,7 @@ const isEpisode = item?.type === "episode";
 const isMovie = item?.type === "movie";
 const collection = item?.collection;
 const posterPath = item && !isEpisode
-  ? ratingPosterUrl(item.poster_path, item, Astro.locals.hasRpdbKey)
+  ? ratingPosterUrl(tmdbImageUrl(item.poster_path, "w500"), item, Astro.locals.hasRpdbKey)
   : item?.poster_path;
 
 // Header for the shared rating popover (shown once the modal dims the page).
