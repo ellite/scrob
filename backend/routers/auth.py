@@ -39,7 +39,7 @@ from core.backup import restore_backup
 from core.setup_token import verify_setup_token, discard_setup_token
 from core.nuvio import NuvioAPIError, parse_profile_id
 import schemas
-from dependencies import get_current_user, oauth2_scheme, DEVICE_TOKEN_TYPE
+from dependencies import get_current_user, oauth2_scheme, DEVICE_TOKEN_SCOPES, DEVICE_TOKEN_TYPE
 from sqlalchemy.orm import selectinload
 from fastapi import File, UploadFile
 from core.timeutil import utcnow
@@ -619,6 +619,15 @@ async def update_user_settings(
     return await _settings_response(settings, db)
 
 
+async def _validate_silo(url: str, token: str, profile_id: str | None) -> tuple[dict, list[dict]]:
+    from core import silo
+
+    try:
+        return await silo.validate_connection(url, token, profile_id)
+    except silo.SiloAPIError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
 # ── Media Server Connection CRUD ───────────────────────────────────────────────
 
 @router.get("/connections", response_model=list[schemas.MediaServerConnectionResponse])
@@ -640,10 +649,10 @@ async def create_connection(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    if body.type not in ("plex", "jellyfin", "emby", "nuvio", "stremio", "arvio"):
+    if body.type not in ("plex", "jellyfin", "emby", "nuvio", "stremio", "arvio", "silo"):
         raise HTTPException(
             status_code=400,
-            detail="type must be plex, jellyfin, emby, nuvio, stremio, or arvio",
+            detail="type must be plex, jellyfin, emby, nuvio, stremio, arvio, or silo",
         )
     validated_url = body.url
     connection_token = body.token
@@ -696,6 +705,10 @@ async def create_connection(
         connection_token = session.refresh_token
         server_user_id = profile_id
         server_username = arvio.get_profile_name(profiles, profile_id)
+    elif body.type == "silo":
+        profile, _ = await _validate_silo(validated_url, connection_token, server_user_id)
+        server_user_id = profile["id"]
+        server_username = profile["name"]
 
     plex_auth_token = None
     plex_account_id = None
@@ -831,6 +844,15 @@ async def update_connection(
             else:
                 update_data["push_playback"] = False
             update_data["push_collection"] = False
+            if conn.type == "silo":
+                update_data.pop("server_username", None)
+                url, silo_token, profile_id = (
+                    update_data.get(key) or getattr(conn, key) for key in ("url", "token", "server_user_id")
+                )
+                if (url, silo_token, profile_id) != (conn.url, conn.token, conn.server_user_id):
+                    profile, _ = await _validate_silo(url, silo_token, profile_id)
+                    update_data["server_username"] = profile["name"]
+                update_data.update(url=url, token=silo_token, server_user_id=profile_id)
 
     # Re-enabling a watchlist sync direction starts from a clean bootstrap: a
     # baseline recorded under the old settings must not drive deletions.
@@ -1111,6 +1133,27 @@ async def test_emby(
     if not success:
         raise HTTPException(status_code=400, detail="Failed to connect to Emby or invalid User ID")
     return {"status": "ok"}
+
+@router.post("/test-silo")
+async def test_silo(
+    body: schemas.ServiceConnectionTestRequest,
+    response: Response,
+    current_user: User = Depends(get_current_user)
+):
+    from core import silo
+    _prevent_sensitive_response_caching(response)
+    url = await validate_service_url(body.url, "Silo URL")
+    token = body.token.get_secret_value()
+    try:
+        profiles = await silo.get_profiles(url, token)
+    except silo.SiloAPIError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if not profiles:
+        raise HTTPException(status_code=400, detail="This API key has no Silo profile")
+    primary = next((p for p in profiles if p["is_primary"]), profiles[0])
+    profile, profiles = await _validate_silo(url, token, body.user_id or primary["id"])
+    return {"status": "ok", "profile_id": profile["id"], "profiles": profiles}
+
 
 @router.post("/test-plex")
 async def test_plex(
@@ -1498,7 +1541,7 @@ async def get_connection_status(
             return {"configured": True, "connected": False}
 
     async def check_media_server(conn):
-        from core import arvio, jellyfin, nuvio, plex, stremio
+        from core import arvio, jellyfin, nuvio, plex, silo, stremio
 
         try:
             if conn.type == "plex":
@@ -1537,6 +1580,10 @@ async def get_connection_status(
                 conn.server_user_id = str(account["_id"])
                 conn.server_username = str(account.get("email") or "Stremio")
                 connected = True
+            elif conn.type == "silo":
+                profiles = await silo.get_profiles(conn.url, conn.token)
+                silo.choose_profile(profiles, conn.server_user_id)
+                connected = True
             else:
                 connected = await jellyfin.validate_connection(conn.url, conn.token, conn.server_user_id)
         except Exception:
@@ -1556,6 +1603,8 @@ async def get_connection_status(
         elif conn.type == "arvio" and connected:
             result["token"] = conn.token
             result["profile_name"] = conn.server_username
+            result["profiles"] = profiles
+        elif conn.type == "silo" and connected:
             result["profiles"] = profiles
         return result
 
@@ -1593,7 +1642,9 @@ async def get_connection_status(
     rdr_status, snr_status, trakt_status, simkl_status, wetrakr_status, mdblist_status, *ms_statuses = await asyncio.gather(
         check_radarr(), check_sonarr(), check_trakt(), check_simkl(), check_wetrakr(), check_mdblist(), *media_server_tasks
     )
-    if any(conn.type in ("nuvio", "stremio") for conn in media_server_conns):
+    # Nuvio and Arvio rotate a single-use refresh token during the check;
+    # Stremio updates the account id/name. Persist all of them.
+    if any(conn.type in ("nuvio", "arvio", "stremio") for conn in media_server_conns):
         await db.commit()
 
     return {"radarr": rdr_status, "sonarr": snr_status, "trakt": trakt_status, "simkl": simkl_status, "wetrakr": wetrakr_status, "mdblist": mdblist_status, "connections": ms_statuses}
@@ -1774,11 +1825,12 @@ async def verify_2fa_login(
 # --- OAuth 2.0 Device Authorization Grant (RFC 8628), #331 -------------------
 #
 # Lets third-party clients (e.g. the Umbrella Kodi add-on) obtain a
-# write-scoped access token without ever handling the user's password: the
+# read- or write-scoped access token without ever handling the user's password: the
 # client shows a short code, the user approves it from any logged-in browser
 # (so 2FA works untouched), and each grant is independently revocable from
 # Connected Apps. The resulting token is scope-limited - dependencies.py
-# rejects it on every account/security endpoint (see DEVICE_TOKEN_TYPE).
+# rejects it on every account/security endpoint (see DEVICE_TOKEN_TYPE), and
+# a "read" token additionally on every non-GET/HEAD/OPTIONS request.
 #
 # All timestamps here are naive UTC (utcnow), matching the
 # oauth_device_grants columns, so comparisons never mix aware/naive.
@@ -1787,7 +1839,7 @@ DEVICE_CODE_TTL = timedelta(minutes=15)
 DEVICE_ACCESS_TOKEN_TTL = timedelta(hours=24)
 DEVICE_POLL_INTERVAL = 5
 DEVICE_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:device_code"
-SUPPORTED_DEVICE_SCOPES = {"write"}
+SUPPORTED_DEVICE_SCOPES = set(DEVICE_TOKEN_SCOPES)
 # Crockford-ish alphabet: no 0/O/1/I/L to keep the code unambiguous on a TV.
 _USER_CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 

@@ -13,7 +13,7 @@ import TraktCommentsSection from "../../components/TraktCommentsSection.astro";
 import CastCrewSection from "../../components/CastCrewSection.astro";
 import EpisodeOrderSelector from "../../components/EpisodeOrderSelector.astro";
 import RatingHeatmap from "../../components/RatingHeatmap.astro";
-import { api, type Show } from "../../lib/api";
+import { api, tmdbImageUrl, type Show } from "../../lib/api";
 import { countAiredRegularSeasons } from "../../lib/seasonCount";
 import { ratingPosterUrl } from "../../lib/posters";
 import { formatRating } from "../../lib/format";
@@ -73,7 +73,7 @@ const originalLanguage = show?.original_language
   ? languageName(show.original_language)
   : null;
 const posterPath = show
-  ? ratingPosterUrl(show.poster_path, { type: "series", tmdb_id: show.tmdb_id, tvdb_id: show.tvdb_id, imdb_id: show.imdb_id }, Astro.locals.hasRpdbKey)
+  ? ratingPosterUrl(tmdbImageUrl(show.poster_path, "w500"), { type: "series", tmdb_id: show.tmdb_id, tvdb_id: show.tvdb_id, imdb_id: show.imdb_id }, Astro.locals.hasRpdbKey)
   : null;
 ---
 

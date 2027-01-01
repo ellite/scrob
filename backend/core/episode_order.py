@@ -6,7 +6,7 @@ import unicodedata
 from collections.abc import Awaitable, Callable
 from datetime import date
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -200,24 +200,27 @@ async def get_position_maps(
 
 async def canonical_pairs_for_display_season(
     db: AsyncSession, series_tmdb_id: int, order_key: str | None, display_season: int,
+    through_episode: int | None = None,
 ) -> set[tuple[int, int]]:
     """The canonical (season, episode) pairs a non-aired order groups into the
     given *display* season - what a bulk season action (collect/watch a season)
     needs to translate its target. Empty for aired order or an order whose
-    positions haven't been built yet."""
+    positions haven't been built yet. With through_episode, only the pairs up
+    to and including that display episode."""
     key = normalize_order_key(order_key)
     if is_aired_order(key):
         return set()
-    rows = (await db.execute(
-        select(
-            ShowEpisodePosition.tmdb_season_number,
-            ShowEpisodePosition.tmdb_episode_number,
-        ).where(
-            ShowEpisodePosition.series_tmdb_id == series_tmdb_id,
-            ShowEpisodePosition.order_key == key,
-            ShowEpisodePosition.display_season == display_season,
-        )
-    )).all()
+    stmt = select(
+        ShowEpisodePosition.tmdb_season_number,
+        ShowEpisodePosition.tmdb_episode_number,
+    ).where(
+        ShowEpisodePosition.series_tmdb_id == series_tmdb_id,
+        ShowEpisodePosition.order_key == key,
+        ShowEpisodePosition.display_season == display_season,
+    )
+    if through_episode is not None:
+        stmt = stmt.where(ShowEpisodePosition.display_episode <= through_episode)
+    rows = (await db.execute(stmt)).all()
     return {(s, e) for s, e in rows}
 
 
@@ -1407,6 +1410,45 @@ async def _relocate_divergent_episode(db: AsyncSession, divergent: Media, mappin
     return True
 
 
+async def rekey_episode_comments(
+    db: AsyncSession,
+    old: tuple[int | None, int | None, int | None],
+    new: tuple[int | None, int | None, int | None],
+) -> None:
+    """Moves an episode's comments between two (show_id, season, episode) positions.
+
+    Comments are keyed by the SHOW's tmdb_id (or tvdb_id for a TVDB-only show),
+    never the episode's. The episode pages store them as media_type "series"
+    with both numbers set, imports as "episode".
+    """
+    if old == new or None in old or None in new:
+        return
+    old_show, new_show = await db.get(Show, old[0]), await db.get(Show, new[0])
+    if old_show is None or new_show is None:
+        return
+    shows = []
+    if old_show.tmdb_id is not None:
+        shows.append(Comment.tmdb_id == old_show.tmdb_id)
+    if old_show.tvdb_id is not None:
+        shows.append(Comment.tvdb_id == old_show.tvdb_id)
+    if not shows or (new_show.tmdb_id is None and new_show.tvdb_id is None):
+        return
+    await db.execute(
+        update(Comment).where(
+            Comment.media_type.in_(("episode", "series")),
+            or_(*shows),
+            Comment.season_number == old[1],
+            Comment.episode_number == old[2],
+        ).values(
+            # Exactly one of the two is set on a comment.
+            tmdb_id=new_show.tmdb_id,
+            tvdb_id=None if new_show.tmdb_id is not None else new_show.tvdb_id,
+            season_number=new[1],
+            episode_number=new[2],
+        )
+    )
+
+
 async def _merge_episode_media(
     db: AsyncSession,
     canonical: Media,
@@ -1500,22 +1542,12 @@ async def _merge_episode_media(
         else:
             row.media_id = canonical.id
 
-    # Comment: not Media-FK'd at all (keyed by media_type/tmdb_id/season/episode
-    # directly) - re-key rows matching the divergent identity to the canonical one.
-    # Skipped for a row with no identity of its own (a bare stub): matching on its
-    # NULL tmdb_id would sweep up other shows' comments.
+    # Comment: not Media-FK'd at all, keyed by show and position.
     if rekey_comments:
-        await db.execute(
-            update(Comment).where(
-                Comment.media_type == "episode",
-                Comment.tmdb_id == divergent.tmdb_id,
-                Comment.season_number == divergent.season_number,
-                Comment.episode_number == divergent.episode_number,
-            ).values(
-                tmdb_id=canonical.tmdb_id,
-                season_number=canonical.season_number,
-                episode_number=canonical.episode_number,
-            )
+        await rekey_episode_comments(
+            db,
+            (divergent.show_id, divergent.season_number, divergent.episode_number),
+            (canonical.show_id, canonical.season_number, canonical.episode_number),
         )
 
     await db.flush()

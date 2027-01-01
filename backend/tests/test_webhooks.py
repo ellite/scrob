@@ -325,6 +325,75 @@ class GetOrOpenSessionTests(IsolatedAsyncioTestCase):
             await _get_or_open_session(db, "jellyfin:1:abc", "jellyfin", 1, 2)
 
 
+class SupersededSessionTests(IsolatedAsyncioTestCase):
+    """#655: a new session replaces older ones for the same title and source."""
+
+    async def remaining_after_open(self, new_key):
+        from sqlalchemy import create_engine, select
+        from sqlalchemy.orm import Session
+        from models.playback_session import PlaybackSession
+        from routers.webhooks import _close_superseded_sessions
+
+        engine = create_engine("sqlite://")
+        PlaybackSession.__table__.create(engine)
+        rows = [
+            ("kodi:1:old", "kodi", 1, 2),
+            (new_key, "kodi", 1, 2),
+            ("kodi:scrobble:1:other-kind", "kodi", 1, 2),
+            ("kodi:1:other-title", "kodi", 1, 3),
+            ("kodi:2:other-user", "kodi", 2, 2),
+            ("plex:1:other-source", "plex", 1, 2),
+        ]
+        with Session(engine) as session:
+            session.add_all(
+                PlaybackSession(session_key=key, source=source, user_id=user_id, media_id=media_id)
+                for key, source, user_id, media_id in rows
+            )
+            session.commit()
+
+            class AsyncShim:
+                async def execute(self, stmt):
+                    return session.execute(stmt)
+
+            await _close_superseded_sessions(AsyncShim(), new_key, "kodi", 1, 2)
+            return set(session.scalars(select(PlaybackSession.session_key)).all())
+
+    async def test_only_the_older_session_of_the_same_kind_is_closed(self):
+        self.assertEqual(
+            await self.remaining_after_open("kodi:1:new:with:colons"),
+            {
+                "kodi:1:new:with:colons",
+                "kodi:scrobble:1:other-kind",
+                "kodi:1:other-title",
+                "kodi:2:other-user",
+                "plex:1:other-source",
+            },
+        )
+
+
+class StaleSessionTests(unittest.TestCase):
+    def stale(self, idle_minutes, runtime=60, state="playing", progress=0.0):
+        from datetime import datetime, timedelta
+        from routers.history import _is_stale_session
+
+        now = datetime(2026, 12, 20, 12, 0)
+        session = SimpleNamespace(
+            state=state, progress_percent=progress, updated_at=now - timedelta(minutes=idle_minutes)
+        )
+        return _is_stale_session(session, runtime, now)
+
+    def test_playing_session_lasts_its_remaining_runtime_plus_grace(self):
+        self.assertFalse(self.stale(119))
+        self.assertTrue(self.stale(121))
+        self.assertTrue(self.stale(91, progress=0.5))
+
+    def test_unknown_runtime_and_paused_use_flat_limits(self):
+        self.assertFalse(self.stale(359, runtime=None))
+        self.assertTrue(self.stale(361, runtime=None))
+        self.assertFalse(self.stale(23 * 60, state="paused"))
+        self.assertTrue(self.stale(25 * 60, state="paused"))
+
+
 class ParsePlexPayloadGrandparentGuidTests(unittest.TestCase):
     """Regression coverage for #440's calendar investigation: grandparentGuid
     parsing used its own stale inline regex instead of core.plex's
@@ -1101,6 +1170,9 @@ class _FastPathScalars:
 
     def first(self):
         return self._item
+
+    def all(self):
+        return [] if self._item is None else [self._item]
 
 
 class _FastPathResult:
@@ -2154,7 +2226,7 @@ class FindOrCreateMediaKodiShowIdTests(IsolatedAsyncioTestCase):
         right = SimpleNamespace(id=50001, media_type=MediaType.episode, show_id=1,
                                 season_number=3, episode_number=6)
         show = SimpleNamespace(id=1, tmdb_id=214546)
-        db = _QueuedResultDB([SimpleNamespace(tmdb_id=214546), wrong, right])
+        db = _QueuedResultDB([SimpleNamespace(id=1, tmdb_id=214546), wrong, right])
 
         with patch("routers.webhooks._find_or_create_show", AsyncMock(return_value=show)):
             result = await find_or_create_media_kodi(self._episode_data(), db)
@@ -2165,7 +2237,7 @@ class FindOrCreateMediaKodiShowIdTests(IsolatedAsyncioTestCase):
         episode = SimpleNamespace(id=50001, media_type=MediaType.episode, show_id=1,
                                   season_number=3, episode_number=6)
         show = SimpleNamespace(id=1, tmdb_id=999)
-        db = _QueuedResultDB([SimpleNamespace(tmdb_id=999), episode])
+        db = _QueuedResultDB([SimpleNamespace(id=1, tmdb_id=999), episode])
 
         with patch("routers.webhooks._find_or_create_show", AsyncMock(return_value=show)):
             result = await find_or_create_media_kodi(self._episode_data(), db)
@@ -2193,7 +2265,7 @@ class FindOrCreateMediaKodiShowIdTests(IsolatedAsyncioTestCase):
         show = SimpleNamespace(id=1, tmdb_id=214546)
         created = SimpleNamespace(id=60001, media_type=MediaType.episode, show_id=1,
                                   season_number=3, episode_number=6)
-        db = _QueuedResultDB([SimpleNamespace(tmdb_id=214546), None, None])
+        db = _QueuedResultDB([SimpleNamespace(id=1, tmdb_id=214546), None, None])
 
         with patch("routers.webhooks._find_or_create_show", AsyncMock(return_value=show)),              patch("routers.webhooks._resolve_tvdb_fallback", AsyncMock(return_value=(None, None, None))),              patch("routers.webhooks.enrich_media_safely", AsyncMock(return_value=created)),              patch("routers.webhooks.create_media_safely",
                    AsyncMock(return_value=(created, True))) as create_mock:
@@ -2267,6 +2339,51 @@ class JellyfinEventUserFilterTests(unittest.TestCase):
         })
         self.assertEqual(flat["server_user_id"], "abc")
         self.assertEqual(nested["server_user_id"], "def")
+
+    def _emby_stop(self, user_id):
+        # playback.stop in the shape Emby's Webhooks plugin sends: the user is
+        # only named in a top-level "User" object, its Session has no UserId.
+        return {
+            "Event": "playback.stop",
+            "User": {"Name": "bob", "Id": user_id},
+            "Item": {"Type": "Movie", "Id": "1", "Name": "Heat"},
+            "Session": {"Client": "Emby Web", "DeviceName": "tv", "DeviceId": "d", "Id": "s1"},
+            "PlaybackInfo": {"PlayedToCompletion": True},
+        }
+
+    def test_emby_payload_exposes_the_user_object_id(self):
+        from routers.webhooks import parse_jellyfin_payload
+        data = parse_jellyfin_payload(self._emby_stop("bbbbbbbb111122223333444444444444"))
+        self.assertEqual(data["server_user_id"], "bbbbbbbb111122223333444444444444")
+        self.assertEqual(data["username"], "bob")
+        # A flat payload naming the user only in a "User" object works the same.
+        flat = parse_jellyfin_payload({"NotificationType": "PlaybackStop", "ItemType": "Movie",
+                                       "User": {"Name": "bob", "Id": "u-1"}})
+        self.assertEqual(flat["server_user_id"], "u-1")
+        self.assertEqual(flat["username"], "bob")
+
+    def test_user_object_is_only_a_fallback(self):
+        from routers.webhooks import parse_jellyfin_payload
+        flat = parse_jellyfin_payload({"NotificationType": "PlaybackStop", "ItemType": "Movie", "UserId": "jf-1",
+                                       "NotificationUsername": "alice", "User": {"Name": "bob", "Id": "u-1"}})
+        self.assertEqual(flat["server_user_id"], "jf-1")
+        self.assertEqual(flat["username"], "alice")
+        nested = parse_jellyfin_payload({
+            "NotificationType": "PlaybackStop",
+            "Item": {"Type": "Movie", "Id": "1"},
+            "Session": {"UserId": "jf-2", "UserName": "carol"},
+            "User": {"Name": "bob", "Id": "u-1"},
+        })
+        self.assertEqual(nested["server_user_id"], "jf-2")
+        self.assertEqual(nested["username"], "carol")
+
+    def test_emby_play_of_another_user_is_detected(self):
+        from routers.webhooks import _jellyfin_event_for_other_user, parse_jellyfin_payload
+        conn = SimpleNamespace(server_user_id="aaaaaaaa-1111-2222-3333-444444444444")
+        other = parse_jellyfin_payload(self._emby_stop("bbbbbbbb111122223333444444444444"))
+        own = parse_jellyfin_payload(self._emby_stop("AAAAAAAA111122223333444444444444"))
+        self.assertTrue(_jellyfin_event_for_other_user(other, conn))
+        self.assertFalse(_jellyfin_event_for_other_user(own, conn))
 
     def test_other_user_is_detected_ignoring_dashes_and_case(self):
         from routers.webhooks import _jellyfin_event_for_other_user
