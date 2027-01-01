@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, patch
 os.environ.setdefault("SECRET_KEY", "test-secret")
 os.environ.setdefault("DATABASE_URL", "postgresql+asyncpg://test:test@localhost/test")
 
-from routers.history import _refresh_next_episode_air_dates, _attach_show_last_watched, _compute_next_episode, _filter_completed_next_up, _group_last_watched, _has_aired, _has_confirmed_air_date, _next_up_needs_live_fetch, _progress_percentages, _remaining_episode_stats, _stream_next_up_refresh, _next_episode_candidates_stmt, _last_watched_per_show_stmt, _next_up_gap_show_ids
+from routers.history import _refresh_next_episode_air_dates, _attach_show_last_watched, _compute_next_episode, _filter_completed_next_up, _group_last_watched, _has_aired, _has_confirmed_air_date, _next_up_needs_live_fetch, _progress_percentages, _remaining_episode_stats, _stream_next_up_refresh, _next_episode_candidates_stmt, _last_watched_per_show_stmt, _next_up_gap_show_ids, _snapshot_says_unaired, _show_in_next_up, _next_up_label, _season_episode_count, _next_up_label_for, _clear_label_for_custom_order
 from core.rewatch import capped_season_episode_counts
 
 
@@ -67,7 +67,8 @@ class LastWatchedPerShowStmtTests(unittest.TestCase):
         # one, and a show with no dates falls back to its furthest episode.
         self.assertEqual(
             self.order_by(True),
-            "media.show_id, watch_events.watched_at DESC NULLS LAST, "
+            "media.show_id, media.season_number = %(season_number_1)s, "
+            "watch_events.watched_at DESC NULLS LAST, "
             "media.season_number DESC, media.episode_number DESC",
         )
 
@@ -319,6 +320,84 @@ class HasConfirmedAirDateTests(unittest.TestCase):
         # date is missing rather than in the future.
         self.assertFalse(_has_confirmed_air_date(None, date(2026, 1, 1)))
         self.assertFalse(_has_confirmed_air_date("", date(2026, 1, 1)))
+
+
+class SnapshotSaysUnairedTests(unittest.TestCase):
+    """#599: a stored episode row can carry a stale placeholder date that has
+    already passed while TMDB has since moved the episode out (Ahsoka S02E01 now
+    20 Jan 2027). The show's next_episode_to_air snapshot is the free authority."""
+
+    TODAY = date(2026, 12, 9)
+
+    def _show(self, next_ep, source=None):
+        data = {"next_episode_to_air": next_ep}
+        if source:
+            data["source"] = source
+        return SimpleNamespace(tmdb_data=data)
+
+    def test_candidate_equal_to_future_next_episode_is_unaired(self):
+        show = self._show({"season_number": 2, "episode_number": 1, "air_date": "2027-01-20"})
+        self.assertTrue(_snapshot_says_unaired(show, 2, 1, self.TODAY))
+
+    def test_candidate_after_future_next_episode_is_unaired(self):
+        show = self._show({"season_number": 2, "episode_number": 1, "air_date": "2027-01-20"})
+        self.assertTrue(_snapshot_says_unaired(show, 2, 3, self.TODAY))
+        self.assertTrue(_snapshot_says_unaired(show, 3, 1, self.TODAY))
+
+    def test_candidate_before_next_episode_is_not_unaired(self):
+        show = self._show({"season_number": 2, "episode_number": 5, "air_date": "2027-01-20"})
+        self.assertFalse(_snapshot_says_unaired(show, 2, 4, self.TODAY))
+        self.assertFalse(_snapshot_says_unaired(show, 1, 10, self.TODAY))
+
+    def test_next_episode_already_aired_does_not_hide_anything(self):
+        show = self._show({"season_number": 2, "episode_number": 1, "air_date": "2026-12-09"})
+        self.assertFalse(_snapshot_says_unaired(show, 2, 1, self.TODAY))
+
+    def test_no_snapshot_or_no_next_episode_is_not_unaired(self):
+        self.assertFalse(_snapshot_says_unaired(None, 2, 1, self.TODAY))
+        self.assertFalse(_snapshot_says_unaired(SimpleNamespace(tmdb_data=None), 2, 1, self.TODAY))
+        self.assertFalse(_snapshot_says_unaired(self._show(None), 2, 1, self.TODAY))
+        self.assertFalse(_snapshot_says_unaired(self._show({"air_date": "2027-01-20"}), 2, 1, self.TODAY))
+
+    def test_tvdb_sourced_snapshot_is_ignored(self):
+        # TVDB-shaped numbering must not be compared against TMDB positions.
+        show = self._show({"season_number": 1, "episode_number": 1, "air_date": "2027-01-20"}, source="tvdb")
+        self.assertFalse(_snapshot_says_unaired(show, 2, 1, self.TODAY))
+
+
+class ShowInNextUpTests(unittest.TestCase):
+    """#633: the Next Up page requests include_hidden=true, which used to
+    short-circuit the air-date checks (operator precedence), so future-dated
+    and undated episodes leaked onto the page but not the home widget."""
+
+    TODAY = date(2026, 12, 9)
+
+    def _m(self, show_id=1, release_date="2026-12-01", next_ep=None):
+        return SimpleNamespace(
+            show_id=show_id, release_date=release_date, season_number=2, episode_number=1,
+            show=SimpleNamespace(tmdb_data={"next_episode_to_air": next_ep}),
+        )
+
+    def test_aired_episode_is_shown_with_and_without_include_hidden(self):
+        for include_hidden in (False, True):
+            self.assertTrue(_show_in_next_up(self._m(), include_hidden, set(), set(), self.TODAY))
+
+    def test_future_and_undated_episodes_are_excluded_even_with_include_hidden(self):
+        for include_hidden in (False, True):
+            self.assertFalse(_show_in_next_up(self._m(release_date="2027-01-20"), include_hidden, set(), set(), self.TODAY))
+            self.assertFalse(_show_in_next_up(self._m(release_date=None), include_hidden, set(), set(), self.TODAY))
+
+    def test_stale_date_with_future_snapshot_is_excluded_even_with_include_hidden(self):
+        m = self._m(next_ep={"season_number": 2, "episode_number": 1, "air_date": "2027-01-20"})
+        for include_hidden in (False, True):
+            self.assertFalse(_show_in_next_up(m, include_hidden, set(), set(), self.TODAY))
+
+    def test_hidden_and_dropped_shows_only_appear_with_include_hidden(self):
+        m = self._m(show_id=7)
+        self.assertFalse(_show_in_next_up(m, False, {7}, set(), self.TODAY))
+        self.assertFalse(_show_in_next_up(m, False, set(), {7}, self.TODAY))
+        self.assertTrue(_show_in_next_up(m, True, {7}, set(), self.TODAY))
+        self.assertTrue(_show_in_next_up(m, True, set(), {7}, self.TODAY))
 
 
 if __name__ == "__main__":
@@ -812,3 +891,139 @@ class RefreshNextEpisodeAirDatesTests(unittest.IsolatedAsyncioTestCase):
         db, _ = await self._run(ep, RuntimeError("boom"))
         self.assertEqual(ep.release_date, "2026-09-20")
         db.commit.assert_not_awaited()
+
+
+class NextUpLabelTests(unittest.TestCase):
+    """Feature #195: coloured status label ("New season" / "Season finale")."""
+
+    def test_first_episode_of_later_season_is_new_season(self):
+        self.assertEqual(_next_up_label(2, 1, 10), "new_season")
+        self.assertEqual(_next_up_label(5, 1, None), "new_season")
+
+    def test_first_episode_of_first_season_gets_no_label(self):
+        self.assertIsNone(_next_up_label(1, 1, 10))
+
+    def test_last_episode_is_season_finale(self):
+        self.assertEqual(_next_up_label(1, 10, 10), "season_finale")
+
+    def test_ordinary_episode_has_no_label(self):
+        self.assertIsNone(_next_up_label(2, 4, 10))
+
+    def test_unknown_season_count_never_guesses_a_finale(self):
+        self.assertIsNone(_next_up_label(1, 10, None))
+        self.assertIsNone(_next_up_label(1, 10, 0))
+
+    def test_one_episode_season_is_new_season_not_finale(self):
+        self.assertEqual(_next_up_label(3, 1, 1), "new_season")
+        self.assertIsNone(_next_up_label(1, 1, 1))
+
+    def test_specials_and_missing_numbers_get_no_label(self):
+        self.assertIsNone(_next_up_label(0, 1, 5))
+        self.assertIsNone(_next_up_label(0, 5, 5))
+        self.assertIsNone(_next_up_label(None, 1, 5))
+        self.assertIsNone(_next_up_label(1, None, 5))
+
+    def test_season_episode_count_reads_full_tmdb_count(self):
+        show = SimpleNamespace(tmdb_data={"seasons": [
+            {"season_number": 1, "episode_count": 8},
+            {"season_number": 2, "episode_count": 10},
+        ]})
+        self.assertEqual(_season_episode_count(show, 2), 10)
+        self.assertIsNone(_season_episode_count(show, 3))
+
+    def test_season_episode_count_without_metadata(self):
+        self.assertIsNone(_season_episode_count(None, 1))
+        self.assertIsNone(_season_episode_count(SimpleNamespace(tmdb_data=None), 1))
+
+
+def _media(season, episode, tmdb_data, status="Ended"):
+    show = SimpleNamespace(tmdb_data=tmdb_data, status=status)
+    return SimpleNamespace(season_number=season, episode_number=episode, show=show)
+
+
+class NextUpLabelForTests(unittest.TestCase):
+    """#195: the finale label must not fire for a running season whose TMDB
+    episode_count only covers the aired episodes."""
+
+    SEASONS = [{"season_number": 1, "episode_count": 10}]
+
+    def test_running_season_is_not_a_finale_on_the_count_alone(self):
+        for data in (
+            {"seasons": self.SEASONS},
+            {"seasons": self.SEASONS, "source": "tvdb"},
+            # An announced later season proves nothing until it starts.
+            {"seasons": self.SEASONS + [{"season_number": 2, "air_date": "2999-01-01"}]},
+            {"seasons": self.SEASONS + [{"season_number": 2, "air_date": None}]},
+        ):
+            self.assertIsNone(_next_up_label_for(_media(1, 10, data, status="Returning Series")), data)
+
+    def test_finale_once_a_later_season_has_started(self):
+        for data in (
+            {"seasons": self.SEASONS + [{"season_number": 2, "air_date": "2020-01-01"}]},
+            {"seasons": self.SEASONS + [{"season_number": 2, "air_date": "2020-01-01"}], "source": "tvdb"},
+            {"seasons": self.SEASONS, "last_episode_to_air": {"season_number": 2, "episode_number": 1}},
+        ):
+            self.assertEqual(_next_up_label_for(_media(1, 10, data, status="Returning Series")), "season_finale", data)
+
+    def test_tvdb_snapshot_ignores_leftover_tmdb_airing_data(self):
+        data = {"seasons": self.SEASONS, "source": "tvdb", "last_episode_to_air":
+                {"season_number": 1, "episode_number": 10, "episode_type": "finale"}}
+        self.assertIsNone(_next_up_label_for(_media(1, 10, data, status="Continuing")))
+
+    def test_plain_finale_by_count(self):
+        self.assertEqual(_next_up_label_for(_media(1, 10, {"seasons": self.SEASONS})), "season_finale")
+
+    def test_last_aired_episode_not_marked_finale_type_means_no_label(self):
+        # Running season: count == last aired episode, but TMDB says "standard".
+        data = {"seasons": self.SEASONS,
+                "last_episode_to_air": {"season_number": 1, "episode_number": 10, "episode_type": "standard"}}
+        self.assertIsNone(_next_up_label_for(_media(1, 10, data)))
+
+    def test_mid_season_type_means_no_label(self):
+        data = {"seasons": self.SEASONS,
+                "last_episode_to_air": {"season_number": 1, "episode_number": 10, "episode_type": "mid_season"}}
+        self.assertIsNone(_next_up_label_for(_media(1, 10, data)))
+
+    def test_finale_type_wins_even_without_count(self):
+        data = {"last_episode_to_air": {"season_number": 1, "episode_number": 8, "episode_type": "finale"}}
+        self.assertEqual(_next_up_label_for(_media(1, 8, data)), "season_finale")
+
+    def test_next_episode_in_same_season_means_no_label(self):
+        data = {"seasons": self.SEASONS,
+                "next_episode_to_air": {"season_number": 1, "episode_number": 11}}
+        self.assertIsNone(_next_up_label_for(_media(1, 10, data)))
+
+    def test_next_episode_in_later_season_keeps_finale(self):
+        data = {"seasons": self.SEASONS,
+                "next_episode_to_air": {"season_number": 2, "episode_number": 1}}
+        self.assertEqual(_next_up_label_for(_media(1, 10, data)), "season_finale")
+
+    def test_last_episode_without_type_falls_back_to_count(self):
+        data = {"seasons": self.SEASONS,
+                "last_episode_to_air": {"season_number": 1, "episode_number": 10}}
+        self.assertEqual(_next_up_label_for(_media(1, 10, data)), "season_finale")
+
+    def test_new_season_unaffected_by_airing_data(self):
+        data = {"seasons": self.SEASONS,
+                "last_episode_to_air": {"season_number": 2, "episode_number": 1, "episode_type": "standard"}}
+        self.assertEqual(_next_up_label_for(_media(2, 1, data)), "new_season")
+
+    def test_missing_show_or_numbers(self):
+        self.assertIsNone(_next_up_label_for(SimpleNamespace(season_number=1, episode_number=1, show=None)))
+        self.assertIsNone(_next_up_label_for(_media(None, 3, {})))
+        self.assertIsNone(_next_up_label_for(_media(0, 3, {"last_episode_to_air": {
+            "season_number": 0, "episode_number": 3, "episode_type": "finale"}})))
+
+
+class CustomOrderLabelTests(unittest.TestCase):
+    def test_custom_order_clears_label(self):
+        items = [{"next_up_label": "new_season", "show_episode_order": "tvdb:dvd"}]
+        _clear_label_for_custom_order(items)
+        self.assertIsNone(items[0]["next_up_label"])
+
+    def test_aired_or_unset_order_keeps_label(self):
+        items = [{"next_up_label": "season_finale", "show_episode_order": "tmdb:aired"},
+                 {"next_up_label": "new_season", "show_episode_order": None},
+                 {"next_up_label": "new_season"}]
+        _clear_label_for_custom_order(items)
+        self.assertEqual([i["next_up_label"] for i in items], ["season_finale", "new_season", "new_season"])
