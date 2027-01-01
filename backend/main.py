@@ -42,6 +42,7 @@ async def _auto_sync_scheduler():
         _run_full_push,
         run_emby_sync,
         run_jellyfin_sync,
+        run_silo_sync,
         run_nuvio_sync,
         run_stremio_sync,
         run_plex_sync,
@@ -106,6 +107,7 @@ async def _auto_sync_scheduler():
         "plex": CollectionSource.plex,
         "nuvio": CollectionSource.nuvio,
         "stremio": CollectionSource.stremio,
+        "silo": CollectionSource.silo,
     }
     runner_map = {
         "jellyfin": run_jellyfin_sync,
@@ -113,6 +115,7 @@ async def _auto_sync_scheduler():
         "plex": run_plex_sync,
         "nuvio": run_nuvio_sync,
         "stremio": run_stremio_sync,
+        "silo": run_silo_sync,
     }
 
     import logging
