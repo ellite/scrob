@@ -7,6 +7,7 @@ whole profile - and the stats page, which loads it first - answered 500.
 """
 import os
 import unittest
+import warnings
 
 os.environ.setdefault("SECRET_KEY", "test-secret")
 os.environ.setdefault("DATABASE_URL", "postgresql+asyncpg://test:test@localhost/test")
@@ -29,6 +30,8 @@ def _jsonb_as_json_on_sqlite(type_, compiler, **kw):
 
 class PublicProfileGenreTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
+        # The profile query uses DISTINCT ON, which Postgres runs and SQLite ignores
+        warnings.filterwarnings("ignore", message="DISTINCT ON is currently supported only by the PostgreSQL dialect")
         self.engine = create_async_engine("sqlite+aiosqlite://")
         async with self.engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
