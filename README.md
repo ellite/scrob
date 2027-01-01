@@ -69,7 +69,7 @@ Scrob syncs your libraries from **Jellyfin**, **Plex**, **Emby**, **Silo**, **Nu
 - **Season ratings**: Rate individual seasons separately from the overall show.
 - **Rewatches**: Start a rewatch on any show and Scrob tracks progress for that cycle separately, without touching your original watch history.
 - **Watchlist**: One watchlist that Plex, Trakt, MDBList and Simkl all sync with, so a title added on any of them shows up once and reaches the others. See [Watchlist](#watchlist).
-- **Personal lists**: Create and curate lists of movies and shows. Mark them public to share with other users on the same instance.
+- **Personal lists**: Create and curate lists of movies and shows. Mark them public to share with other users on the same instance. Filter a list to the titles that stream on your services or are in your collection.
 - **Comments**: Leave comments on movies, shows, seasons, and episodes.
 - **Social**: Follow other users and see their activity.
 - **Release schedule**: Movie pages show the full release schedule - theatrical, digital, and physical dates - sourced from TMDB.

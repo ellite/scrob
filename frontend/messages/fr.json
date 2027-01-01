@@ -249,6 +249,7 @@
   "common_see_all": "Tout voir",
   "common_nothing_here_yet": "Rien pour le moment.",
   "tvdb_attribution": "Métadonnées fournies par {link}. Merci d’y ajouter les informations manquantes ou les corrections.",
+  "justwatch_attribution": "Disponibilité en streaming fournie par {link}.",
   "studio_kind": [
     {
       "declarations": [
@@ -1108,6 +1109,11 @@
   "list_empty_owner": "Cette liste est vide. Utilisez la recherche ci-dessus pour ajouter films et séries.",
   "list_empty": "Cette liste est vide.",
   "list_remove_item": "Retirer de la liste",
+  "list_available_filter": "Disponible pour moi",
+  "list_available_filter_hint": "Sur vos services de streaming ou dans votre collection",
+  "list_available_unknown": "Disponibilité inconnue pour certains éléments ({count}).",
+  "list_available_no_services": "Vous n’avez sélectionné aucun service de streaming : tous les services par abonnement du pays indiqué dans votre profil sont donc pris en compte (États-Unis par défaut). {link}",
+  "list_available_pick_services": "Choisir vos services",
   "list_filter_empty": "Aucun élément ne correspond à ce filtre.",
   "list_other_lists": "Vos autres listes",
   "list_update_failed": "Impossible de modifier la liste",
@@ -1409,7 +1415,10 @@
   "profile_settings_backfill_desc": "Récupère en une fois les métadonnées traduites de tous les éléments de votre collection et de votre historique.",
   "common_start": "Démarrer",
   "profile_settings_streaming": "Services de streaming",
-  "profile_settings_streaming_hint": "Sélectionnez les services auxquels vous avez souscrit. La page Découvrir mettra en avant les contenus disponibles sur ces services.",
+  "profile_settings_streaming_hint": "Sélectionnez les services auxquels vous avez souscrit et les services gratuits que vous utilisez. La liste correspond au pays choisi ci-dessus, ou aux États-Unis si aucun n’est défini. Les boutiques qui proposent uniquement la location ou l’achat ne sont pas prises en compte. La page Découvrir affiche des rangées pour les six premiers que vous sélectionnez.",
+  "profile_settings_streaming_search": "Rechercher un service",
+  "profile_settings_streaming_more": "Afficher tous les services",
+  "profile_settings_streaming_unlisted": "{service} (indisponible dans ce pays)",
   "profile_settings_movie_genres": "Genres de films préférés",
   "profile_settings_genres_hint": "Choisissez les genres que vous aimez le plus. La page Découvrir affichera des rangées dédiées à vos favoris.",
   "profile_settings_show_genres": "Genres de séries préférés",

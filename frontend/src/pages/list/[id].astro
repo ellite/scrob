@@ -3,6 +3,7 @@ import Base from "../../layouts/Base.astro";
 import MediaCard from "../../components/MediaCard.astro";
 import ListCard from "../../components/ListCard.astro";
 import SortButton from "../../components/SortButton.astro";
+import JustWatchAttribution from "../../components/JustWatchAttribution.astro";
 import { api, type ListDetail, type UserList, type PublicList, type MediaItem } from "../../lib/api";
 import { publicOrigin } from "../../lib/publicOrigin";
 import { m } from "../../paraglide/messages.js";
@@ -71,6 +72,7 @@ const activeServices = watchlistServices.filter((s) => s.sync || s.push);
 Astro.response.headers.set("Cache-Control", "no-store");
 
 const origin = publicOrigin(Astro.url, Astro.request);
+const canFilterAvailable = !!user && !!Astro.locals.settings?.has_effective_tmdb_key;
 const hasMovies = list ? list.items.some(i => i.media.type === "movie") : false;
 const hasShows = list ? list.items.some(i => i.media.type === "series") : false;
 // Radarr/Sonarr treat this as the Base URL and append /api/v3/movie or
@@ -351,6 +353,17 @@ const sonarrUrl = `${origin}/api/proxy/sonarr-compat/${list?.id}`;
                   { value: "added_at", label: m.sort_recently_added() },
                 ]}
               />
+              {canFilterAvailable && (
+                <button
+                  type="button"
+                  id="available-filter-btn"
+                  aria-pressed="false"
+                  title={m.list_available_filter_hint()}
+                  class="bg-zinc-900 border border-zinc-800 text-zinc-200 text-sm rounded-lg px-3 py-2 hover:border-zinc-600 transition cursor-pointer shrink-0 aria-pressed:bg-blue-600 aria-pressed:border-blue-500 aria-pressed:text-white"
+                >
+                  {m.list_available_filter()}
+                </button>
+              )}
               <div class="flex gap-1.5 bg-zinc-950 border border-zinc-800 rounded-xl p-1 shrink-0">
                 {[
                   { value: "all", label: m.common_all() },
@@ -375,6 +388,12 @@ const sonarrUrl = `${origin}/api/proxy/sonarr-compat/${list?.id}`;
             </div>
           )}
         </div>
+        {canFilterAvailable && list.items.length > 0 && (<>
+          <p id="availability-no-services" class="hidden mb-6 text-xs text-zinc-500" set:html={m.list_available_no_services({
+            link: `<a href="/user-settings" class="text-blue-400 hover:underline">${m.list_available_pick_services()}</a>`,
+          })} />
+          <p id="availability-status" role="status" class="not-empty:mb-6 text-xs text-zinc-500"></p>
+        </>)}
         {list.items.length === 0 ? (
           <div id="empty-state" class="text-center py-16 bg-zinc-900/20 border border-zinc-800/50 border-dashed rounded-3xl">
             <div class="text-4xl mb-3">📋</div>
@@ -390,6 +409,8 @@ const sonarrUrl = `${origin}/api/proxy/sonarr-compat/${list?.id}`;
                 data-rating={entry.media.tmdb_rating ?? ""}
                 data-release-date={entry.media.release_date ?? ""}
                 data-added-at={entry.added_at}
+                data-tmdb-id={(entry.media.type === "episode" ? entry.media.show_tmdb_id : entry.media.tmdb_id) ?? ""}
+                data-season={(entry.media.tvdb_sourced ? null : entry.media.season_number) ?? ""}
               >
                 <MediaCard item={entry.media}>
                   {list.is_owner && (
@@ -409,6 +430,9 @@ const sonarrUrl = `${origin}/api/proxy/sonarr-compat/${list?.id}`;
           </div>
         )}
         <p id="items-filter-empty" class="hidden text-sm text-zinc-500 text-center py-10">{m.list_filter_empty()}</p>
+        {canFilterAvailable && list.items.length > 0 && (
+          <div id="availability-credit" class="hidden mt-8"><JustWatchAttribution /></div>
+        )}
         {list.items.length === 0 && <div id="items-grid" class="hidden grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-6"></div>}
       </div>
 
@@ -487,6 +511,7 @@ const sonarrUrl = `${origin}/api/proxy/sonarr-compat/${list?.id}`;
 
 <script>
   import { m } from '../../paraglide/messages.js';
+  import { AVAILABILITY_BATCH, availabilityTitle, fetchAvailability, sourceRow } from '../../lib/availability';
   import { formatRating } from '../../lib/format';
 
   const token = (window as any).__AUTH_TOKEN__ ?? '';
@@ -672,11 +697,88 @@ const sonarrUrl = `${origin}/api/proxy/sonarr-compat/${list?.id}`;
     // any non-"all" filter is active, pre-existing bug independent of sort.
     grid.querySelectorAll(':scope > [data-item-id]').forEach(card => {
       const type = card.getAttribute('data-type');
-      const show = activeItemsFilter === 'all' || type === activeItemsFilter;
+      const show = (activeItemsFilter === 'all' || type === activeItemsFilter) && (!availableOnly || isAvailable(card));
       card.style.display = show ? '' : 'none';
       if (show) visible++;
     });
-    itemsFilterEmpty?.classList.toggle('hidden', visible > 0);
+    itemsFilterEmpty?.classList.toggle('hidden', visible > 0 || availabilityLookups > 0 || !grid.children.length);
+    updateAvailabilityStatus();
+  }
+
+  // --- "Available to me" filter: items streaming on the viewer's services or
+  // in their collection. Looked up when it is first switched on, because TMDB
+  // has to be asked about every single title.
+  const availableBtn = document.getElementById('available-filter-btn');
+  let availableOnly = false;
+  let availabilityLookups = 0;
+  let servicesPicked = true; // in the profile; the first answer says whether that's so
+
+  const listCards = () => [...document.querySelectorAll('#items-grid > [data-item-id]')];
+
+  function isAvailable(card) {
+    return card.dataset.streaming === 'true' || !!card.querySelector('[data-action="collected"][data-in-library="true"]');
+  }
+
+  function updateAvailabilityStatus() {
+    if (!availableBtn) return;
+    document.getElementById('availability-no-services').classList.toggle('hidden', !availableOnly || servicesPicked);
+    // The logos stay on the cards when the filter is switched off, and so does their credit.
+    const logosShown = listCards().some(card => card.dataset.streaming === 'true');
+    document.getElementById('availability-credit').classList.toggle('hidden', !availableOnly && !logosShown);
+    const unknown = listCards().filter(card => card.dataset.streaming === 'unknown' && !isAvailable(card)
+      && (activeItemsFilter === 'all' || card.dataset.type === activeItemsFilter)).length;
+    document.getElementById('availability-status').textContent = !availableOnly ? ''
+      : availabilityLookups > 0 ? m.common_loading()
+      : unknown > 0 ? m.list_available_unknown({ count: unknown }) : '';
+  }
+
+  async function loadAvailability() {
+    const cards = [];
+    listCards().forEach(card => {
+      // Unknown ones are tried again; those being looked up have an empty value.
+      if (card.dataset.type === 'person' || (card.dataset.streaming ?? 'unknown') !== 'unknown') return;
+      const title = availabilityTitle(card.dataset);
+      card.dataset.streaming = title ? '' : 'unknown';
+      if (title) cards.push({ card, title });
+    });
+    availabilityLookups++;
+    applyItemsFilter();
+    for (let i = 0; i < cards.length; i += AVAILABILITY_BATCH) {
+      const batch = cards.slice(i, i + AVAILABILITY_BATCH);
+      const data = await fetchAvailability(batch.map(entry => entry.title), token);
+      batch.forEach(({ card }, n) => {
+        const result = data?.results[n];
+        card.dataset.streaming = String(result?.available ?? 'unknown');
+        if (result?.available) card.querySelector('[data-card]').append(sourceRow(result.sources));
+      });
+      if (data) servicesPicked = data.services_selected;
+      applyItemsFilter();
+    }
+    availabilityLookups--;
+    applyItemsFilter();
+  }
+
+  // Kept in the address, so the filtered list can be bookmarked.
+  function saveAvailability() {
+    const url = new URL(location.href);
+    if (availableOnly) url.searchParams.set('available', '1');
+    else url.searchParams.delete('available');
+    history.replaceState(history.state, '', url);
+  }
+
+  function setAvailableOnly(on) {
+    availableOnly = on;
+    availableBtn.setAttribute('aria-pressed', String(on));
+    saveAvailability();
+    if (on) loadAvailability(); else applyItemsFilter();
+  }
+  if (availableBtn) {
+    availableBtn.addEventListener('click', () => setAvailableOnly(!availableOnly));
+    if (new URLSearchParams(location.search).get('available') === '1') setAvailableOnly(true);
+    // Collecting or removing an item changes what is available.
+    new MutationObserver(() => {
+      if (availableOnly && availabilityLookups === 0) applyItemsFilter();
+    }).observe(document.getElementById('items-grid'), { childList: true, subtree: true, attributeFilter: ['data-state'] });
   }
 
   // --- Items sort (#398) - client-side only: every item is already on the
@@ -1054,11 +1156,11 @@ const sonarrUrl = `${origin}/api/proxy/sonarr-compat/${list?.id}`;
       wrapper.setAttribute('data-item-id', String(entry.id));
       wrapper.setAttribute('data-type', entry.media.type);
       wrapper.innerHTML = buildCard(cardMedia, entry.id);
-      // Hide newly added item if it doesn't match the active filter
-      if (activeItemsFilter !== 'all' && entry.media.type !== activeItemsFilter) {
-        wrapper.style.display = 'none';
-      }
+      wrapper.dataset.tmdbId = entry.media.tmdb_id ?? '';
+      wrapper.dataset.season = entry.media.season_number ?? '';
       grid.appendChild(wrapper);
+      // Hides the new item if it doesn't match the active filters
+      if (availableOnly) loadAvailability(); else applyItemsFilter();
       bindRemoveButtons();
     } catch (err) {
       console.error('Failed to add item', err);

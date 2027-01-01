@@ -2,7 +2,9 @@
 import Base from "../layouts/Base.astro";
 import { api, tmdbImageUrl } from "../lib/api";
 import { genreLabel } from "../lib/labels";
+import { STREAMING_SERVICES, isStreamingService, serviceNames } from "../lib/streaming-services";
 import { m } from "../paraglide/messages.js";
+import JustWatchAttribution from "../components/JustWatchAttribution.astro";
 export const prerender = false;
 
 const { token, user } = Astro.locals;
@@ -37,14 +39,16 @@ const hasProfileData = !!(
 const topMovieGenres = (profileData?.movie_genres ?? []).slice(0, 3);
 const topShowGenres  = (profileData?.show_genres  ?? []).slice(0, 3);
 
-const PROVIDER_NAMES: Record<string, string> = {
-  "8": "Netflix", "9": "Prime Video", "337": "Disney+",
-  "350": "Apple TV+", "1899": "Max", "15": "Hulu",
-};
-
-const userServices = (profileData?.streaming_services ?? []).filter(id => id in PROVIDER_NAMES);
+// Each service means two rows, so only the first few get them.
+const MAX_SERVICE_ROWS = 6;
+const pickedServices = profileData?.streaming_services ?? [];
+// The best-known services have a name without asking TMDB.
+const needsNames = pickedServices.some(id => !isStreamingService(id));
+const providersRequest = token && hasTmdbKey && needsNames
+  ? api.media.watchProviders(watchRegion, token).catch(() => ({ providers: [] }))
+  : { providers: [] };
 const hasMediaServer = !!(settings?.plex_url || settings?.jellyfin_url || settings?.emby_url);
-const canPick = hasTmdbKey && (userServices.length > 0 || hasMediaServer);
+const canPick = hasTmdbKey && (pickedServices.length > 0 || hasMediaServer);
 
 // Grab a random backdrop for the "Feeling lucky?" banner
 let luckyBackdropUrl: string | null = null;
@@ -59,6 +63,11 @@ if (canPick) {
     }
   } catch { /* no backdrop, fallback to gradient */ }
 }
+
+const { providers } = await providersRequest;
+const PROVIDER_NAMES = serviceNames(providers);
+const listedServices = new Set((providers.length ? providers : STREAMING_SERVICES).map(s => s.id));
+const userServices = pickedServices.filter(id => listedServices.has(id)).slice(0, MAX_SERVICE_ROWS);
 
 const MOVIE_GENRES = [
   { label: "Action", emoji: "💥" },
@@ -184,6 +193,7 @@ function skeletonWide() {
           <p id="pick-overview" class="text-zinc-300 text-sm leading-relaxed line-clamp-4"></p>
           <div id="pick-genres" class="flex flex-wrap gap-2"></div>
           <div id="pick-sources" class="flex flex-wrap gap-2"></div>
+          <JustWatchAttribution />
           <div class="flex gap-3 pt-1">
             <button id="pick-again-btn" class="flex items-center gap-2 px-4 py-2.5 bg-zinc-800 hover:bg-zinc-700 border border-zinc-700 text-zinc-200 font-bold text-sm rounded-xl transition-all active:scale-95 active:opacity-70 cursor-pointer">
               {m.pick_again()}
@@ -412,6 +422,8 @@ function skeletonWide() {
             </Fragment>
           )
       }
+
+      {(!hasProfileData || userServices.length > 0) && <JustWatchAttribution class="mb-10" />}
 
       <!-- TV Show Genres (static) -->
       <section class="mb-10">

@@ -249,6 +249,7 @@
   "common_see_all": "Ver todo",
   "common_nothing_here_yet": "Aún no hay nada aquí.",
   "tvdb_attribution": "Metadatos proporcionados por {link}. Puedes añadir allí la información que falte o hacer correcciones.",
+  "justwatch_attribution": "Disponibilidad en streaming proporcionada por {link}.",
   "studio_kind": [
     {
       "declarations": [
@@ -1108,6 +1109,11 @@
   "list_empty_owner": "Esta lista está vacía. Usa el buscador de arriba para añadir películas y series.",
   "list_empty": "Esta lista está vacía.",
   "list_remove_item": "Quitar de la lista",
+  "list_available_filter": "Disponible para mí",
+  "list_available_filter_hint": "En tus servicios de streaming o en tu colección",
+  "list_available_unknown": "Se desconoce la disponibilidad de algunos elementos ({count}).",
+  "list_available_no_services": "No has seleccionado ningún servicio de streaming, así que cuentan todos los servicios por suscripción del país de tu perfil (EE. UU. si no has indicado ninguno). {link}",
+  "list_available_pick_services": "Elegir tus servicios",
   "list_filter_empty": "Ningún elemento coincide con este filtro.",
   "list_other_lists": "Tus otras listas",
   "list_update_failed": "No se ha podido actualizar la lista",
@@ -1408,7 +1414,10 @@
   "profile_settings_backfill_desc": "Recupera de una vez los metadatos traducidos de todos los títulos de tu colección e historial de visionado.",
   "common_start": "Empezar",
   "profile_settings_streaming": "Servicios de streaming",
-  "profile_settings_streaming_hint": "Selecciona los servicios a los que estás suscrito. Descubrir destacará el contenido disponible en tus servicios.",
+  "profile_settings_streaming_hint": "Selecciona los servicios a los que estás suscrito y los gratuitos que utilizas. La lista corresponde al país elegido arriba, o a Estados Unidos si no hay ninguno. Las tiendas que solo alquilan o venden títulos no cuentan. Descubrir muestra filas de los seis primeros que selecciones.",
+  "profile_settings_streaming_search": "Buscar servicios",
+  "profile_settings_streaming_more": "Mostrar todos los servicios",
+  "profile_settings_streaming_unlisted": "{service} (no disponible en este país)",
   "profile_settings_movie_genres": "Géneros de cine favoritos",
   "profile_settings_genres_hint": "Escoge los géneros que más te gustan. Descubrir mostrará secciones dedicadas a tus favoritos.",
   "profile_settings_show_genres": "Géneros de series favoritos",
