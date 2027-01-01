@@ -708,7 +708,9 @@ class _WatchedFakeSessionWithHistory(_WatchedFakeSession):
 
     def __init__(self, existing_rows: list) -> None:
         super().__init__()
-        self._existing_rows = existing_rows
+        # (media_id, watched_at[, original_watched_at]) - plain pairs were
+        # never moved to another date.
+        self._existing_rows = [row if len(row) == 3 else (*row, None) for row in existing_rows]
         self._call_count = 0
 
     async def execute(self, statement):

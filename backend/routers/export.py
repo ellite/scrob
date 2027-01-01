@@ -6,7 +6,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from db import get_db, engine
-from dependencies import get_current_user
+from dependencies import get_current_user, get_session_or_api_key_user
 from models.base import CollectionSource
 from models.global_settings import GlobalSettings
 from models.sync import SyncJob, SyncStatus
@@ -32,7 +32,7 @@ async def export_data(
     scrobble_connections: bool = Query(False),
     connections: bool = Query(False),
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    auth: tuple[User, bool] = Depends(get_session_or_api_key_user),
 ):
     """Personal data export — watch history, ratings, collection, lists, and
     comments as a zip using the same file/shape layout as a Trakt.tv export,
@@ -42,7 +42,15 @@ async def export_data(
     api_keys/media_connections/scrobble_connections/connections are opt-in
     only (default off) and, when requested, include plaintext secrets
     (API keys, OAuth tokens, media-server tokens) — the caller is
-    responsible for warning the user before requesting them."""
+    responsible for warning the user before requesting them.
+
+    An API key can export the data but not those secrets."""
+    current_user, is_session = auth
+    if not is_session and (api_keys or media_connections or scrobble_connections or connections):
+        raise HTTPException(
+            status_code=403,
+            detail="Exporting API keys or connections requires logging in; an API key cannot request them",
+        )
     settings_result = await db.execute(select(UserSettings).where(UserSettings.user_id == current_user.id))
     settings = settings_result.scalar_one_or_none()
 
