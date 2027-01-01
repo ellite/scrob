@@ -2337,6 +2337,8 @@
   "filters_excluded_prefix": "excluir {label}",
   "filters_delete_named": "Eliminar {name}",
   "filters_delete_saved_body": "Se eliminará el filtro guardado. Esta acción es irreversible.",
+  "filters_restored": "Se muestran los filtros de tu última visita",
+  "filters_restored_reset": "Restablecer",
   "watch_stats_group": "Tus estadísticas de visionado",
   "watch_stats_play_one": "{count} visionado",
   "watch_stats_play_other": "{count} visionados",
