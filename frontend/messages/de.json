@@ -738,6 +738,29 @@
   "common_top_cast": "Hauptbesetzung",
   "castcrew_cast": "Besetzung",
   "castcrew_crew": "Crew",
+  "castcrew_show_full_crew": "Ganze Crew anzeigen",
+  "castcrew_back_to_cards": "Zurück zu den Karten",
+  "castcrew_search_label": "Crew nach Name oder Tätigkeit durchsuchen",
+  "castcrew_search_placeholder": "Name oder Tätigkeit",
+  "castcrew_list_label": "Vollständige Crew-Liste",
+  "castcrew_no_matches": "Niemand aus der Crew passt zu deiner Suche.",
+  "castcrew_people_count": [
+    {
+      "declarations": [
+        "input count",
+        "input formatted",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
+      "match": {
+        "countPlural=one": "{formatted} Person",
+        "countPlural=other": "{formatted} Personen",
+        "countPlural=*": "{formatted} Personen"
+      }
+    }
+  ],
   "heatmap_not_rated": "nicht bewertet",
   "media_trailer": "Trailer",
   "tmdb_collection_appearances": [
