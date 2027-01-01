@@ -864,6 +864,7 @@
   "history_no_results_for": "Keine Ergebnisse für „{query}“",
   "history_empty": "Noch kein Verlauf",
   "history_clear_search": "Suche leeren",
+  "history_no_filter_match": "Keine Einträge entsprechen den gewählten Filtern",
   "history_go_discover": "Entdecke etwas Neues",
   "history_select": "Auswählen",
   "history_select_done": "Fertig",
