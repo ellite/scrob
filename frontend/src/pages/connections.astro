@@ -51,18 +51,18 @@ const sonarrConfigured   = !!(settings.sonarr_url && settings.sonarr_token);
             <!-- Connections list (server-side rendered, managed client-side) -->
             <div id="connections-list" class="space-y-3">
             {connections.map((conn) => {
-              const typeLabel = conn.type === "jellyfin" ? "Jellyfin" : conn.type === "emby" ? "Emby" : conn.type === "plex" ? "Plex" : conn.type === "stremio" ? "Stremio" : conn.type === "arvio" ? "ARVIO" : "Nuvio";
+              const typeLabel = conn.type === "jellyfin" ? "Jellyfin" : conn.type === "emby" ? "Emby" : conn.type === "plex" ? "Plex" : conn.type === "stremio" ? "Stremio" : conn.type === "arvio" ? "ARVIO" : conn.type === "silo" ? "Silo" : "Nuvio";
               return (
               <div class="bg-zinc-900 border border-zinc-800 rounded-2xl overflow-hidden" data-connection-id={conn.id}>
-                <div class="collapsible-header flex items-center justify-between px-6 py-4 hover:bg-zinc-900/40 cursor-pointer transition-colors select-none" data-target={`conn-body-${conn.id}`}>
-                  <div class="flex items-center gap-4 pointer-events-none">
+                <div class="collapsible-header flex items-center justify-between gap-3 px-4 sm:px-6 py-4 hover:bg-zinc-900/40 cursor-pointer transition-colors select-none" data-target={`conn-body-${conn.id}`}>
+                  <div class="flex items-center gap-4 min-w-0 pointer-events-none">
                     <Fragment set:html={connectionIconHtml(conn.type)} />
-                    <div class="flex flex-col gap-0.5">
-                      <span class="font-medium text-zinc-200 flex items-center gap-2">
+                    <div class="flex flex-col gap-0.5 min-w-0 break-words">
+                      <span class="font-medium text-zinc-200 flex flex-wrap items-center gap-2">
                         {conn.name}
                         <span id={`conn-status-${conn.id}`} class="hidden text-xs font-normal px-1.5 py-0.5 rounded pointer-events-auto"></span>
                       </span>
-                      <span class="text-xs text-zinc-500">{typeLabel} · {conn.url}</span>
+                      <span class="text-xs text-zinc-500 break-all">{typeLabel} · {conn.url}</span>
                     </div>
                   </div>
                   <div class="flex items-center gap-2">
@@ -172,6 +172,13 @@ const sonarrConfigured   = !!(settings.sonarr_url && settings.sonarr_token);
                             <option value={conn.server_user_id || ""}>{conn.server_username || (conn.server_user_id && conn.server_user_id !== 'undefined' ? m.conn_profile_id({ id: conn.server_user_id }) : m.conn_select_profile())}</option>
                           </select>
                         </div>
+                      ) : conn.type === "silo" ? (
+                        <div class="space-y-2">
+                          <label for={`conn-profile-${conn.id}`} class="block text-sm font-medium text-zinc-400">{m.conn_provider_profile({ provider: "Silo" })}</label>
+                          <select id={`conn-profile-${conn.id}`} class="conn-user-id-input w-full bg-zinc-950 border border-zinc-800 rounded-lg px-4 py-3 text-zinc-100 focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all cursor-pointer" data-conn-id={conn.id}>
+                            <option value={conn.server_user_id || ""}>{conn.server_username || m.conn_select_profile()}</option>
+                          </select>
+                        </div>
                       ) : conn.type !== "plex" && conn.type !== "stremio" && (
                         <div class="space-y-2">
                           <label class="block text-sm font-medium text-zinc-400">{m.conn_user_id()}</label>
@@ -192,12 +199,12 @@ const sonarrConfigured   = !!(settings.sonarr_url && settings.sonarr_token);
                             <div class={`conn-library-picker`} data-conn-id={conn.id} data-conn-type={conn.type}>
                               <div class="conn-libraries-list space-y-1 text-sm text-zinc-500 italic">{m.conn_checking_connection()}</div>
                               <p class="text-xs text-zinc-400 mt-1">{m.conn_leave_all_unchecked_to_sync_every()}</p>
-                              <div class="mt-3">
+                              <div class={`mt-3 ${conn.type === "silo" ? "hidden" : ""}`}>
                                 <button type="button" data-action="scan_libraries" data-conn-id={conn.id} class="js-action-btn text-sm bg-zinc-800 hover:bg-zinc-700 text-zinc-300 border border-zinc-700 px-4 py-2 rounded-lg transition-colors cursor-pointer">{m.conn_trigger_library_scan()}</button>
                               </div>
                             </div>
                           </div>
-                          <div class="space-y-2">
+                          <div class={`space-y-2 ${conn.type === "silo" ? "hidden" : ""}`}>
                             <label class="block text-sm font-medium text-zinc-400">{m.conn_webhook_url()}</label>
                             <div class="flex gap-2">
                               <input type="text" readonly class="conn-webhook-url flex-1 bg-zinc-950 border border-zinc-800 rounded-lg px-4 py-3 text-zinc-300 font-mono text-xs focus:outline-none cursor-default select-all" value="" data-conn-id={conn.id} data-conn-type={conn.type} />
@@ -217,7 +224,7 @@ const sonarrConfigured   = !!(settings.sonarr_url && settings.sonarr_token);
                           { key: "sync_collection", label: m.conn_collection_status() },
                           { key: "sync_watched", label: m.conn_watched_status() },
                           ...(conn.type === "nuvio" || conn.type === "stremio" || conn.type === "arvio" ? [] : [{ key: "sync_ratings", label: m.conn_ratings() }]),
-                          { key: "sync_playback", label: conn.type === "nuvio" || conn.type === "stremio" || conn.type === "arvio" ? m.conn_playback_progress() : m.conn_playback_events() },
+                          { key: "sync_playback", label: conn.type === "nuvio" || conn.type === "stremio" || conn.type === "arvio" || conn.type === "silo" ? m.conn_playback_progress() : m.conn_playback_events() },
                           ...(conn.type === "plex" ? [{ key: "plex_sync_watchlist", label: m.conn_watchlist() }] : []),
                         ].map(({ key, label }) => (
                           <label class="flex items-center gap-3 cursor-pointer group">
@@ -228,7 +235,10 @@ const sonarrConfigured   = !!(settings.sonarr_url && settings.sonarr_token);
                         {(conn.type === "jellyfin" || conn.type === "emby" || conn.type === "plex") && (
                           <p class="text-xs text-zinc-500">{m.conn_sync_watched_hint()}</p>
                         )}
-                        {(conn.type === "jellyfin" || conn.type === "emby" || conn.type === "plex") && (
+                        {conn.type === "silo" && (
+                          <p class="text-xs text-zinc-500">{m.conn_silo_live_hint()}</p>
+                        )}
+                        {(conn.type === "jellyfin" || conn.type === "emby" || conn.type === "plex" || conn.type === "silo") && (
                           <label class="flex items-start gap-3 cursor-pointer group">
                             <input type="checkbox" class="conn-pref-checkbox w-4 h-4 mt-0.5 rounded cursor-pointer" data-conn-id={conn.id} data-pref="ignore_unmatched" checked={!!conn.ignore_unmatched} />
                             <span class="text-sm text-zinc-300 group-hover:text-zinc-100 transition-colors">
@@ -374,6 +384,7 @@ const sonarrConfigured   = !!(settings.sonarr_url && settings.sonarr_token);
                         <option value="nuvio">Nuvio</option>
                         <option value="arvio">ARVIO</option>
                         <option value="stremio">Stremio</option>
+                        <option value="silo">Silo</option>
                       </select>
                     </div>
                     <div id="new-plex-login-row" class="hidden rounded-xl border border-amber-500/20 bg-amber-500/5 p-4 space-y-3">
@@ -424,6 +435,13 @@ const sonarrConfigured   = !!(settings.sonarr_url && settings.sonarr_token);
                       <label for="new-nuvio-profile" class="block text-sm font-medium text-zinc-400">{m.conn_nuvio_profile()}</label>
                       <select id="new-nuvio-profile" class="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-4 py-3 text-zinc-100 focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all cursor-pointer">
                         <option value="">{m.conn_sign_in_to_load_profiles()}</option>
+                      </select>
+                    </div>
+                    <div id="new-silo-profile-row" class="space-y-2 hidden">
+                      <p class="text-xs text-zinc-500">{m.conn_silo_key_hint()}</p>
+                      <label for="new-silo-profile" class="block text-sm font-medium text-zinc-400">{m.conn_provider_profile({ provider: "Silo" })}</label>
+                      <select id="new-silo-profile" class="w-full bg-zinc-950 border border-zinc-800 rounded-lg px-4 py-3 text-zinc-100 focus:outline-none focus:ring-2 focus:ring-blue-500 transition-all cursor-pointer">
+                        <option value="">{m.conn_silo_test_to_load_profiles()}</option>
                       </select>
                     </div>
                     <div id="new-stremio-link-row" class="hidden rounded-xl border border-blue-500/20 bg-blue-500/5 p-4 space-y-3">
@@ -561,10 +579,10 @@ const sonarrConfigured   = !!(settings.sonarr_url && settings.sonarr_token);
               const identity = conn.type === "plex" ? conn.server_username : conn.server_user_id;
               return (
               <div class="bg-zinc-900 border border-zinc-800 rounded-2xl overflow-hidden" data-scrobble-conn-id={conn.id}>
-                <div class="collapsible-header flex items-center justify-between px-6 py-4 hover:bg-zinc-900/40 cursor-pointer transition-colors select-none" data-target={`scrobble-body-${conn.id}`}>
-                  <div class="flex items-center gap-4 pointer-events-none">
+                <div class="collapsible-header flex items-center justify-between gap-3 px-4 sm:px-6 py-4 hover:bg-zinc-900/40 cursor-pointer transition-colors select-none" data-target={`scrobble-body-${conn.id}`}>
+                  <div class="flex items-center gap-4 min-w-0 pointer-events-none">
                     <Fragment set:html={connectionIconHtml(conn.type)} />
-                    <div class="flex flex-col gap-0.5">
+                    <div class="flex flex-col gap-0.5 min-w-0 break-words">
                       <span class="font-medium text-zinc-200">{conn.name}</span>
                       <span class="text-xs text-zinc-500">{typeLabel}{identity ? ` · ${identity}` : ' · Webhook only'}</span>
                     </div>
@@ -3236,7 +3254,7 @@ const sonarrConfigured   = !!(settings.sonarr_url && settings.sonarr_token);
             <input type="checkbox" class="library-checkbox w-4 h-4 rounded accent-blue-500 cursor-pointer" data-id="${esc(String(lib[idKey]))}" ${lib.selected ? 'checked' : ''} />
             <span class="text-zinc-300 group-hover:text-zinc-100 transition-colors not-italic">
               ${esc(lib.name)}
-              <span class="text-zinc-400 text-xs ml-1">${lib.type === 'movies' || lib.type === 'movie' ? 'Movies' : 'Shows'}</span>
+              <span class="text-zinc-400 text-xs ml-1">${lib.type === 'mixed' ? 'Movies & Shows' : lib.type === 'movies' || lib.type === 'movie' ? 'Movies' : 'Shows'}</span>
             </span>
           </label>
         `).join('');
@@ -3398,7 +3416,7 @@ const sonarrConfigured   = !!(settings.sonarr_url && settings.sonarr_token);
                 body: JSON.stringify({ url: u, token: t, profile_id: connType === 'nuvio' ? parseInt(ui) : ui, ...appKeyRequestFields(cardAppKey(card, connId)) }),
               });
             } else {
-              const testEndpoint = `/api/proxy/auth/test-${connType === 'plex' ? 'plex' : connType === 'emby' ? 'emby' : 'jellyfin'}`;
+              const testEndpoint = `/api/proxy/auth/test-${['plex', 'emby', 'silo'].includes(connType ?? '') ? connType : 'jellyfin'}`;
               const credentials = connType === 'plex'
                 ? { url: u, token: t }
                 : { url: u, token: t, user_id: ui };
@@ -5017,9 +5035,11 @@ const sonarrConfigured   = !!(settings.sonarr_url && settings.sonarr_token);
       const isNuvio = type === 'nuvio';
       const isArvio = type === 'arvio';
       const isStremio = type === 'stremio';
+      const isSilo = type === 'silo';
       const isCloud = isNuvio || isStremio || isArvio;
       document.getElementById('new-auto-push')?.closest('.flex')?.classList.toggle('hidden', isArvio);
-      userIdRow?.classList.toggle('hidden', isPlex || isCloud);
+      userIdRow?.classList.toggle('hidden', isPlex || isCloud || isSilo);
+      document.getElementById('new-silo-profile-row')?.classList.toggle('hidden', !isSilo);
       usernameRow?.classList.toggle('hidden', !isPlex);
       nuvioEmailRow?.classList.toggle('hidden', !(isNuvio || isArvio));
       nuvioProfileRow?.classList.toggle('hidden', !(isNuvio || isArvio));
@@ -5068,10 +5088,10 @@ const sonarrConfigured   = !!(settings.sonarr_url && settings.sonarr_token);
         if (checkbox) checkbox.disabled = isCloud;
       }
       const playbackLabel = document.getElementById('new-sync-playback-label');
-      if (playbackLabel) playbackLabel.textContent = isCloud ? m.conn_playback_progress() : m.conn_playback_events();
+      if (playbackLabel) playbackLabel.textContent = isCloud || isSilo ? m.conn_playback_progress() : m.conn_playback_events();
       const pullHeading = document.getElementById('new-pull-heading');
       const pushHeading = document.getElementById('new-push-heading');
-      const providerName = isArvio ? 'ARVIO' : isNuvio ? 'Nuvio' : isStremio ? 'Stremio' : m.conn_server();
+      const providerName = isSilo ? 'Silo' : isArvio ? 'ARVIO' : isNuvio ? 'Nuvio' : isStremio ? 'Stremio' : m.conn_server();
       if (pullHeading) pullHeading.textContent = `${providerName} → Scrob`;
       if (pushHeading) pushHeading.textContent = `Scrob → ${providerName}`;
       if (type !== previousType) {
@@ -5087,6 +5107,30 @@ const sonarrConfigured   = !!(settings.sonarr_url && settings.sonarr_token);
     };
     typeSelect?.addEventListener('change', updateTypeFields);
     updateTypeFields();
+
+    const siloProfileSelect = document.getElementById('new-silo-profile') as HTMLSelectElement | null;
+    const resetSiloProfiles = () => {
+      if (siloProfileSelect) siloProfileSelect.innerHTML = `<option value="">${esc(m.conn_silo_test_to_load_profiles())}</option>`;
+    };
+    urlInput?.addEventListener('input', resetSiloProfiles);
+    tokenInput?.addEventListener('input', resetSiloProfiles);
+
+    const loadSiloProfiles = async (): Promise<string> => {
+      const res = await postIntegrationCredentials('/api/proxy/auth/test-silo', {
+        url: urlInput?.value.trim() || '',
+        token: tokenInput?.value.trim() || '',
+        user_id: siloProfileSelect?.value || '',
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || m.conn_connection_test_failed());
+      if (siloProfileSelect) {
+        siloProfileSelect.innerHTML = data.profiles
+          .map((profile: any) => `<option value="${esc(profile.id)}">${esc(profile.name)}</option>`)
+          .join('');
+        siloProfileSelect.value = data.profile_id;
+      }
+      return data.profile_id;
+    };
 
     const authenticateNuvio = async () => {
       const type = typeSelect?.value ?? 'nuvio';
@@ -5322,6 +5366,9 @@ const sonarrConfigured   = !!(settings.sonarr_url && settings.sonarr_token);
           if (type === 'nuvio' || type === 'arvio') {
             await authenticateNuvio();
             showMessage(m.conn_provider_connection_successful({ provider: type === 'arvio' ? 'ARVIO' : 'Nuvio' }));
+          } else if (type === 'silo') {
+            await loadSiloProfiles();
+            showMessage(m.conn_provider_connection_successful({ provider: 'Silo' }));
           } else {
             const endpoint = `/api/proxy/auth/test-${type === 'plex' ? 'plex' : type === 'emby' ? 'emby' : 'jellyfin'}`;
             const credentials = type === 'plex'
@@ -5365,6 +5412,15 @@ const sonarrConfigured   = !!(settings.sonarr_url && settings.sonarr_token);
             await authenticateNuvio();
             connectionToken = pendingNuvioRefreshToken;
             userId = nuvioProfileSelect?.value || null;
+          } else if (type === 'silo') {
+            const chosen = siloProfileSelect?.value || '';
+            userId = await loadSiloProfiles();
+            if (!chosen && (siloProfileSelect?.options.length ?? 0) > 1) {
+              showMessage(m.conn_silo_choose_profile());
+              createBtn.disabled = false;
+              createBtn.textContent = orig;
+              return;
+            }
           }
           const body: Record<string, any> = {
             name, type, url: u, token: connectionToken,
@@ -5692,7 +5748,7 @@ const sonarrConfigured   = !!(settings.sonarr_url && settings.sonarr_token);
         return m.conn_days_ago({ count: Math.floor(diff / 86400) });
       }
 
-      for (const source of ['jellyfin', 'emby', 'plex', 'nuvio', 'stremio'] as const) {
+      for (const source of ['jellyfin', 'emby', 'plex', 'nuvio', 'stremio', 'silo'] as const) {
         const el = document.getElementById(`${source}-last-sync`);
         if (!el) continue;
         const job = jobs.find(j => j.source === source && (j.status === 'completed' || j.status === 'failed'));

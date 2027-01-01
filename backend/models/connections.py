@@ -13,11 +13,11 @@ class MediaServerConnection(Base):
 
     id               : Mapped[int]           = mapped_column(Integer, primary_key=True)
     user_id          : Mapped[int]           = mapped_column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
-    type             : Mapped[str]           = mapped_column(String(50), nullable=False)   # plex | jellyfin | emby | nuvio | stremio | arvio
+    type             : Mapped[str]           = mapped_column(String(50), nullable=False)   # plex | jellyfin | emby | nuvio | stremio | arvio | silo
     name             : Mapped[str]           = mapped_column(String(255), nullable=False)
     url              : Mapped[str]           = mapped_column(String(500), nullable=False)
     token            : Mapped[str]           = mapped_column(String(500), nullable=False)
-    server_user_id   : Mapped[Optional[str]] = mapped_column(String(255))  # jellyfin/emby user ID
+    server_user_id   : Mapped[Optional[str]] = mapped_column(String(255))  # jellyfin/emby user ID, silo profile ID
     server_username  : Mapped[Optional[str]] = mapped_column(String(255))  # plex username for webhook attribution
 
     # Plex "Login with Plex" (PIN auth). NULL on manually-configured connections.
