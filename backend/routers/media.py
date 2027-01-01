@@ -5982,9 +5982,9 @@ async def pick_for_me(
 
     # ── Streaming pool (progressive fallback) ─────────────────────────────
     streaming_candidates: list[dict] = []
+    disliked: set[str] = set(profile.disliked_genres or []) if profile else set()
+    user_genres = ((profile.movie_genres if type == "movie" else profile.show_genres) or []) if profile else []
     if streaming_ids and check_tmdb_key(tmdb_key):
-        disliked: set[str] = set(profile.disliked_genres or []) if profile else set()
-        user_genres = ((profile.movie_genres if type == "movie" else profile.show_genres) or []) if profile else []
         genre_map = MOVIE_GENRE_IDS if type == "movie" else TV_GENRE_IDS
         genre_ids = [genre_map[g] for g in user_genres if g in genre_map]
 
