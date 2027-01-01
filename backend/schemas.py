@@ -238,6 +238,7 @@ class UserSettings(BaseModel):
     time_format_24h: Optional[bool] = None
     use_hls_player: Optional[bool] = None
     show_play_button: Optional[bool] = None
+    page_size: Optional[Literal[20, 30, 40, 50, 100]] = None
     shuffle_next_up: Optional[bool] = None
     minimalist_next_up: Optional[bool] = None
     rating_source: Optional[Literal["tmdb", "imdb", "tomatometer", "popcornmeter", "metacritic", "letterboxd", "trakt"]] = None
