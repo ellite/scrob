@@ -8,6 +8,8 @@ import FilterPanel from "../components/FilterPanel.astro";
 import SortButton from "../components/SortButton.astro";
 import { api, type MediaItem } from "../lib/api";
 import { MY_RATING_OPTIONS, parseMyRating } from "../lib/my-rating";
+import { parseStreamingFilter } from "../lib/streaming-services";
+import { streamingOfferOptions, streamingProviderOptions } from "../lib/streaming";
 import { genreLabel, languageName, sortByLabel } from "../lib/labels";
 import { m } from "../paraglide/messages.js";
 import { exploreLanguageOptions } from "../lib/explore-languages";
@@ -26,6 +28,7 @@ const excludedLangs = Astro.url.searchParams.getAll("exclude_lang");
 const inList = Astro.url.searchParams.getAll("in_list");
 const dropped = Astro.url.searchParams.getAll("dropped");
 const myRating = parseMyRating(Astro.url);
+const { provider, offer } = parseStreamingFilter(Astro.url);
 const page = Number(Astro.url.searchParams.get("page") ?? 1);
 const { token, user } = Astro.locals;
 Astro.response.headers.set("Cache-Control", "no-store");
@@ -34,11 +37,20 @@ let hasTmdbKey = false;
 // #120: grid (default) or list, remembered per page in view_modes.
 let viewModes: Record<string, string> | null = null;
 let hasRadarr = false;
+// The streaming filter matches in the profile's country (US without one),
+// like the Discover page's streaming rows.
+let savedServices: string[] = [];
+let watchRegion = "US";
 if (token) {
-  const settings = await api.auth.getSettings(token);
+  const [settings, profileData] = await Promise.all([
+    api.auth.getSettings(token),
+    api.profile.get(token).catch(() => null),
+  ]);
   hasTmdbKey = !!settings?.has_effective_tmdb_key;
   viewModes = settings?.view_modes ?? null;
   hasRadarr = !!settings?.has_effective_radarr;
+  savedServices = profileData?.streaming_services ?? [];
+  watchRegion = profileData?.country || "US";
 } else {
   // Anonymous visitor - only reachable at all when the admin enabled
   // logged-out navigation, which already implies a global TMDB key.
@@ -65,6 +77,8 @@ if (hasTmdbKey) {
       ...(inList.length ? { in_list: inList } : {}),
       ...(token && dropped.length ? { dropped } : {}),
       ...(myRating.length ? { my_rating: myRating } : {}),
+      ...(provider.length ? { provider } : {}),
+      ...(offer.length ? { offer } : {}),
     }, token);
   } catch (e) {
     console.error("Failed to fetch TMDB movie list:", e);
@@ -97,6 +111,8 @@ excludedLangs.forEach((l) => baseParams.append("exclude_lang", l));
 inList.forEach((v) => baseParams.append("in_list", v));
 dropped.forEach((v) => baseParams.append("dropped", v));
 myRating.forEach((rating) => baseParams.append("my_rating", String(rating)));
+provider.forEach((v) => baseParams.append("provider", v));
+offer.forEach((v) => baseParams.append("offer", v));
 const baseUrl = `/movies?${baseParams.toString()}`;
 const viewMode: "grid" | "list" = viewModes?.movies === "list" ? "list" : "grid";
 ---
@@ -146,6 +162,8 @@ const viewMode: "grid" | "list" = viewModes?.movies === "list" ? "list" : "grid"
             ...(hasRadarr ? [{ key: "arr", label: "Radarr", options: [{ value: "added", label: m.filter_in_radarr() }, { value: "notadded", label: m.filter_not_in_radarr() }], selected: arr }] : []),
             { key: "lang", label: m.filter_language(), options: LANGUAGES, selected: langs, excluded: excludedLangs, tristate: true },
             { key: "in_list", label: m.filter_lists(), options: [{ value: "in", label: m.filter_in_a_list() }, { value: "out", label: m.filter_not_in_a_list() }], selected: inList },
+            { key: "provider", label: m.filter_streaming_service({ region: watchRegion }), options: streamingProviderOptions(savedServices), selected: provider },
+            { key: "offer", label: m.filter_streaming_offer(), options: streamingOfferOptions(), selected: offer },
           ]}
         />
       </div>

@@ -1,6 +1,7 @@
 ---
 import Base from "../layouts/Base.astro";
 import { api } from "../lib/api";
+import { isStreamingService } from "../lib/streaming-services";
 import { m } from "../paraglide/messages.js";
 export const prerender = false;
 
@@ -16,8 +17,7 @@ if (token) {
       api.profile.get(token).catch(() => null),
     ]);
     const hasTmdbKey = !!settings?.has_effective_tmdb_key;
-    const SUPPORTED_PROVIDERS = ["8", "9", "337", "350", "1899", "15"];
-    const userServices = (profileData?.streaming_services ?? []).filter((id: string) => SUPPORTED_PROVIDERS.includes(id));
+    const userServices = (profileData?.streaming_services ?? []).filter(isStreamingService);
     const hasMediaServer = !!(settings?.plex_url || settings?.jellyfin_url || settings?.emby_url);
     canPick = hasTmdbKey && (userServices.length > 0 || hasMediaServer);
   } catch { /* fall back to simple 404 */ }
