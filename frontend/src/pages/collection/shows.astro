@@ -9,7 +9,14 @@ import { MY_RATING_OPTIONS, parseMyRating } from "../../lib/my-rating";
 import { formatNumber } from "../../lib/format";
 import { genreLabel, showStatusLabel, sortByLabel } from "../../lib/labels";
 import { m } from "../../paraglide/messages.js";
+import { applyFilterMemory } from "../../lib/filterMemory";
+import FilterMemoryHint from "../../components/FilterMemoryHint.astro";
 export const prerender = false;
+
+// #376: the last filters used here come back on a bare visit. The sort has
+// its own cookie below, so the filter memory leaves it alone.
+const filterMemory = applyFilterMemory(Astro, "collection_shows", { ignore: ["sort"] });
+if (filterMemory.redirect) return filterMemory.redirect;
 
 // The last sort picked here is remembered per list in a cookie (#459).
 const SORT_VALUES = ["title", "rating", "release_date", "created_at", "last_watched"];
@@ -68,6 +75,7 @@ const baseUrl = `/collection/shows?${baseParams.toString()}`;
     <a href="/shows" class="px-4 py-1.5 rounded-lg text-sm font-medium text-zinc-400 hover:text-zinc-100 transition-colors active:scale-95 active:opacity-70">{m.explore_tab()}</a>
     <a href="/collection/shows" class="px-4 py-1.5 rounded-lg text-sm font-semibold bg-blue-600 text-white transition-colors active:scale-95 active:opacity-70">{m.explore_my_collection()}</a>
   </div>
+  <FilterMemoryHint restored={filterMemory.restored} />
   <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-10">
     <div class="flex items-baseline gap-3">
       <h1 class="page-title">{m.collection_my_shows()}</h1>

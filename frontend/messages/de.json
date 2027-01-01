@@ -2338,6 +2338,8 @@
   "filters_excluded_prefix": "nicht {label}",
   "filters_delete_named": "{name} löschen",
   "filters_delete_saved_body": "Der gespeicherte Filter wird entfernt. Dies kann nicht rückgängig gemacht werden.",
+  "filters_restored": "Die Filter von deinem letzten Besuch sind aktiv",
+  "filters_restored_reset": "Zurücksetzen",
   "watch_stats_group": "Deine Statistik",
   "watch_stats_play_one": "{count} Wiedergabe",
   "watch_stats_play_other": "{count} Wiedergaben",
