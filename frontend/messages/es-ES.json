@@ -2425,6 +2425,8 @@
   "lists_import_job_lost": "Se ha perdido el seguimiento de la importación. Puede que el servidor se haya reiniciado. Revisa la lista y vuelve a importar para añadir lo que falte.",
   "settings_episode_order_saved_tvdb": "Las series nuevas usarán el orden de TVDB. Para las que ya tienes, usa «Aplicar a todas las series existentes».",
   "settings_episode_order_saved_tmdb": "Las series nuevas usarán el orden de TMDB.",
+  "calendar_copy_subscription": "Copiar enlace de suscripción al calendario",
+  "calendar_copy_subscription_manual": "Tu navegador ha bloqueado la copia. Copia este enlace con Ctrl+C (Cmd+C):",
   "settings_display_rating_source": "Fuente de las puntuaciones",
   "settings_display_rating_source_description": "Elige qué puntuación se muestra en los carteles y las fichas. Las fuentes distintas de TMDB se consultan a través de MDBList. Si un título carece de puntuación allí, se muestra la de TMDB.",
   "settings_display_rating_source_needs_key": "Se necesita una clave de la API de MDBList. Añádela en {link}. Hasta entonces solo se mostrará la puntuación de TMDB.",

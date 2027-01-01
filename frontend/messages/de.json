@@ -2426,6 +2426,8 @@
   "lists_import_job_lost": "Der Importvorgang ging verloren (der Server wurde möglicherweise neu gestartet). Prüfe die Liste und importiere dann erneut, um sie zu vervollständigen.",
   "settings_episode_order_saved_tvdb": "Neue Serien verwenden die TVDB-Reihenfolge. Nutze „Auf alle vorhandenen Serien anwenden“ für die Serien, die du bereits hast.",
   "settings_episode_order_saved_tmdb": "Neue Serien verwenden die TMDB-Reihenfolge.",
+  "calendar_copy_subscription": "Link zum Kalender-Abo kopieren",
+  "calendar_copy_subscription_manual": "Dein Browser hat das Kopieren blockiert. Kopiere diesen Link mit Strg+C (Cmd+C):",
   "settings_display_rating_source": "Bewertungsquelle",
   "settings_display_rating_source_description": "Welche Bewertung die Poster-Badges und Titelseiten anzeigen. Andere Quellen als TMDB stammen von MDBList; hat ein Titel dort keine Bewertung, wird TMDB verwendet.",
   "settings_display_rating_source_needs_key": "Benötigt einen MDBList-API-Schlüssel – füge einen unter {link} hinzu. Bis dahin wird nur TMDB angezeigt.",
