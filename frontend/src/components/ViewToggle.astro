@@ -1,0 +1,49 @@
+---
+// Grid / list switch for one page (#499, #120). The choice is saved to the
+// user's view_modes setting and the page reloads in that layout.
+import { m } from "../paraglide/messages.js";
+
+interface Props {
+  page: "next_up" | "movies" | "shows";
+  current: "grid" | "list";
+  viewModes: Record<string, string> | null | undefined;
+}
+
+const { page, current, viewModes } = Astro.props;
+const base = "p-2 rounded-lg transition-colors cursor-pointer";
+const on = "bg-zinc-100 text-zinc-900";
+const off = "text-zinc-400 hover:text-zinc-100";
+---
+
+<div
+  class="view-toggle inline-flex items-center gap-1 p-1 bg-zinc-900 border border-zinc-800 rounded-xl shrink-0"
+  role="group"
+  aria-label={m.view_toggle_label()}
+  data-view-page={page}
+  data-view-modes={JSON.stringify(viewModes ?? {})}
+>
+  <button type="button" data-view="grid" class={`${base} ${current === "grid" ? on : off}`} aria-pressed={current === "grid" ? "true" : "false"} title={m.view_grid()} aria-label={m.view_grid()}>
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" class="w-4 h-4"><path stroke-linecap="round" stroke-linejoin="round" d="M3.75 6A2.25 2.25 0 016 3.75h2.25A2.25 2.25 0 0110.5 6v2.25a2.25 2.25 0 01-2.25 2.25H6a2.25 2.25 0 01-2.25-2.25V6zM3.75 15.75A2.25 2.25 0 016 13.5h2.25a2.25 2.25 0 012.25 2.25V18a2.25 2.25 0 01-2.25 2.25H6A2.25 2.25 0 013.75 18v-2.25zM13.5 6a2.25 2.25 0 012.25-2.25H18A2.25 2.25 0 0120.25 6v2.25A2.25 2.25 0 0118 10.5h-2.25a2.25 2.25 0 01-2.25-2.25V6zM13.5 15.75a2.25 2.25 0 012.25-2.25H18a2.25 2.25 0 012.25 2.25V18A2.25 2.25 0 0118 20.25h-2.25A2.25 2.25 0 0113.5 18v-2.25z" /></svg>
+  </button>
+  <button type="button" data-view="list" class={`${base} ${current === "list" ? on : off}`} aria-pressed={current === "list" ? "true" : "false"} title={m.view_list()} aria-label={m.view_list()}>
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="2" stroke="currentColor" class="w-4 h-4"><path stroke-linecap="round" stroke-linejoin="round" d="M8.25 6.75h12M8.25 12h12m-12 5.25h12M3.75 6.75h.007v.008H3.75V6.75zm.375 0a.375.375 0 11-.75 0 .375.375 0 01.75 0zM3.75 12h.007v.008H3.75V12zm.375 0a.375.375 0 11-.75 0 .375.375 0 01.75 0zm-.375 5.25h.007v.008H3.75v-.008zm.375 0a.375.375 0 11-.75 0 .375.375 0 01.75 0z" /></svg>
+  </button>
+</div>
+
+<script>
+  document.querySelectorAll<HTMLElement>('.view-toggle').forEach((group) => {
+    group.addEventListener('click', async (e) => {
+      const btn = (e.target as Element).closest<HTMLElement>('[data-view]');
+      if (!btn || btn.getAttribute('aria-pressed') === 'true') return;
+      const modes = { ...JSON.parse(group.dataset.viewModes || '{}'), [group.dataset.viewPage!]: btn.dataset.view };
+      const tok = (window as any).__AUTH_TOKEN__ ?? '';
+      group.querySelectorAll('button').forEach((b) => ((b as HTMLButtonElement).disabled = true));
+      await fetch('/api/proxy/auth/settings', {
+        method: 'PATCH',
+        headers: { 'Authorization': `Bearer ${tok}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ view_modes: modes }),
+      });
+      window.location.reload();
+    });
+  });
+</script>

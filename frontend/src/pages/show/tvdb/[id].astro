@@ -11,7 +11,8 @@ import TraktCommentsSection from "../../../components/TraktCommentsSection.astro
 import CastCrewSection from "../../../components/CastCrewSection.astro";
 import EpisodeOrderSelector from "../../../components/EpisodeOrderSelector.astro";
 import TvdbAttribution from "../../../components/TvdbAttribution.astro";
-import { api, type TvdbShow } from "../../../lib/api";
+import ExternalRating from "../../../components/ExternalRating.astro";
+import { api, tmdbImageUrl, type TvdbShow } from "../../../lib/api";
 import { formatSeasonTitle } from "../../../lib/media-format";
 import { countAiredRegularSeasons } from "../../../lib/seasonCount";
 import { ratingPosterUrl } from "../../../lib/posters";
@@ -34,8 +35,8 @@ try {
 // #174: the TVDB show pages are now only the canonical home for shows with no
 // TMDB counterpart. A TMDB-matched show renders on /show/{tmdb_id} with the
 // TVDB aired ordering applied.
-if (show?.tmdb_id_cross) {
-  return Astro.redirect(`/show/${show.tmdb_id_cross}`, 301);
+if (show?.tmdb_id) {
+  return Astro.redirect(`/show/${show.tmdb_id}`, 301);
 }
 
 if (!show && !error) {
@@ -54,7 +55,7 @@ const originalLanguage = show?.original_language
   ? languageName(show.original_language)
   : null;
 const posterPath = show
-  ? ratingPosterUrl(show.poster_path, { type: "series", tmdb_id: show.tmdb_id_cross, tvdb_id: show.tvdb_id, imdb_id: show.imdb_id }, Astro.locals.hasRpdbKey)
+  ? ratingPosterUrl(tmdbImageUrl(show.poster_path, "w500"), { type: "series", tmdb_id: show.tmdb_id_cross, tvdb_id: show.tvdb_id, imdb_id: show.imdb_id }, Astro.locals.hasRpdbKey)
   : null;
 ---
 
@@ -127,6 +128,7 @@ const posterPath = show
             <div class="flex flex-wrap items-center gap-3 mb-10">
               <div class="flex flex-wrap items-center gap-4 text-zinc-300 text-sm bg-zinc-900/40 p-3 rounded-xl border border-zinc-800/50 backdrop-blur-sm">
                 {year && <span class="font-bold">{year}</span>}
+                <ExternalRating kind="show" tmdbId={show.tmdb_id_cross} tmdbRating={null} />
                 <span class="font-medium text-zinc-400">{m.show_season_count({ count: seasonCount })}</span>
                 {show.age_rating && (
                   <span class="px-2 py-0.5 border border-zinc-600 rounded text-[10px] font-black text-zinc-400 tracking-widest">
@@ -212,7 +214,7 @@ const posterPath = show
                 />
               </div>
             )}
-            {user && <WatchStats plays={show.play_count} watchTimeMinutes={show.watch_time_minutes} lastWatchedAt={show.last_watched_at} timeZone={getViewerTimeZone(Astro.cookies)} />}
+            {user && <WatchStats plays={show.play_count} watchTimeMinutes={show.watch_time_minutes} lastWatchedAt={show.last_watched_at} historyHref={`/show/tvdb/${id}/history`} timeZone={getViewerTimeZone(Astro.cookies)} />}
             {user && show.tmdb_id_cross && (
               <div class="mb-6">
                 <EpisodeOrderSelector

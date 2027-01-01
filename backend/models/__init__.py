@@ -12,9 +12,9 @@ from .media import Media
 from .collection import Collection, CollectionFile
 from .events import WatchEvent
 from .ratings import Rating
-from .lists import List, ListItem
+from .lists import List, ListItem, ListItemRemoval
 from .sync import SyncJob, SyncStatus
-from .library_selections import JellyfinLibrarySelection, EmbyLibrarySelection, PlexLibrarySelection
+from .library_selections import JellyfinLibrarySelection, EmbyLibrarySelection, PlexLibrarySelection, SiloLibrarySelection
 from .playback_session import PlaybackSession
 from .playback_progress import PlaybackProgress
 from .follows import Follow
@@ -31,10 +31,12 @@ from .calendar_cache import UserCalendarCache
 from .plex_pending_push import PlexPendingPush
 from .connection_push_state import ConnectionPushState
 from .oauth_device import OAuthDeviceGrant
+from .external_rating import ExternalRating
 from .oidc_identity import OidcIdentity
 from .saved_filter import SavedFilter
 
 __all__ = [
+    "ExternalRating",
     "Base",
     "UserRole", "MediaType", "CollectionSource",
     "User", "UserSettings", "TotpBackupCode",
@@ -49,9 +51,9 @@ __all__ = [
     "Collection", "CollectionFile",
     "WatchEvent",
     "Rating",
-    "List", "ListItem",
+    "List", "ListItem", "ListItemRemoval",
     "SyncJob", "SyncStatus",
-    "JellyfinLibrarySelection", "EmbyLibrarySelection", "PlexLibrarySelection",
+    "JellyfinLibrarySelection", "EmbyLibrarySelection", "PlexLibrarySelection", "SiloLibrarySelection",
     "PlaybackSession",
     "PlaybackProgress",
     "Follow",

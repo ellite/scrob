@@ -258,3 +258,42 @@ class SyncItemsMultiEpisodeProgressTests(_TestDB):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SyncItemsIgnoreUnmatchedTests(_TestDB):
+    """#551, #252: with ignore_unmatched on, a pulled item with no TMDB match
+    is skipped silently - no stub Media row and no sync warning."""
+
+    async def _pull(self, ignore_unmatched: bool):
+        async with self.Session() as db:
+            job = SyncJob(
+                user_id=1, source=CollectionSource.jellyfin, status=SyncStatus.running,
+                processed_items=0, total_items=1,
+            )
+            db.add(job)
+            await db.commit()
+            stats = {"movies": 0, "skipped": 0, "errors": 0}
+            warnings = await sync_items(
+                items=[{"Id": "home-1", "Name": "Family Vacation 2024", "ProviderIds": {}}],
+                media_type=MediaType.movie,
+                source=CollectionSource.jellyfin,
+                db=db,
+                stats=stats,
+                user_id=1,
+                job_id=job.id,
+                ignore_unmatched=ignore_unmatched,
+            )
+            stubs = (await db.execute(select(Media).where(Media.title == "Family Vacation 2024"))).scalars().all()
+            return warnings, stats, stubs
+
+    async def test_unmatched_item_is_stubbed_and_warned_by_default(self):
+        warnings, stats, stubs = await self._pull(False)
+        self.assertEqual(len(stubs), 1)
+        self.assertEqual([w["title"] for w in warnings], ["Family Vacation 2024"])
+
+    async def test_unmatched_item_is_skipped_silently_when_ignored(self):
+        warnings, stats, stubs = await self._pull(True)
+        self.assertEqual(stubs, [])
+        self.assertEqual(warnings, [])
+        self.assertEqual(stats["skipped"], 1)
+        self.assertEqual(stats["errors"], 0)

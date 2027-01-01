@@ -27,6 +27,7 @@ if (Astro.request.method === "POST") {
     const username = data.get("username")?.toString();
     const password = data.get("password")?.toString();
     const confirmPassword = data.get("confirm_password")?.toString();
+    const setupToken = data.get("setup_token")?.toString().trim() || undefined;
 
     if (!email || !username || !password || !confirmPassword) {
       throw new Error(m.register_missing_fields());
@@ -36,7 +37,7 @@ if (Astro.request.method === "POST") {
       throw new Error(m.register_passwords_mismatch());
     }
 
-    const newUser = await api.auth.register({ email, username, password });
+    const newUser = await api.auth.register({ email, username, password, setup_token: setupToken });
 
     if (!newUser.email_confirmed) {
       pendingEmailConfirmation = true;
@@ -123,6 +124,22 @@ const heroMinHeightClass = showNav
           ) : (
             <>
               <form method="POST" class="space-y-4">
+                {!hasUsers && (
+                  <div>
+                    <label for="setup_token" class="block text-sm font-medium text-zinc-400 mb-1">{m.auth_setup_token()}</label>
+                    <input
+                      type="text"
+                      name="setup_token"
+                      id="setup_token"
+                      autocomplete="off"
+                      spellcheck="false"
+                      required
+                      tabindex="1"
+                      class="w-full bg-zinc-800 border border-zinc-700 rounded-lg px-4 py-3 text-zinc-100 font-mono focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all"
+                    />
+                    <p class="text-xs text-zinc-500 mt-1">{m.auth_setup_token_hint()}</p>
+                  </div>
+                )}
                 <div>
                   <label for="email" class="block text-sm font-medium text-zinc-400 mb-1">{m.auth_email()}</label>
                   <input
@@ -338,6 +355,8 @@ const heroMinHeightClass = showNav
       try {
         const fd = new FormData();
         fd.append('file', file);
+        const setupToken = (document.getElementById('setup_token') as HTMLInputElement | null)?.value.trim();
+        if (setupToken) fd.append('setup_token', setupToken);
         const res = await fetch('/api/proxy/auth/bootstrap-restore', { method: 'POST', body: fd });
         if (!res.ok) {
           const data = await res.json().catch(() => ({}));
