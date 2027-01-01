@@ -2,16 +2,14 @@ import { m } from "../../paraglide/messages.js";
 import { formatNumber, formatRating } from "../format";
 import { dayLabel } from "./format";
 import { formatMinutes } from "./format";
+import { ratingBars } from "./ratingBars";
 
 export function renderBreakdownCharts(data) {
   const ratingChart = document.getElementById('rating-chart');
   if (ratingChart) {
     const hasRatings = data.rating_distribution.length > 0;
     if (hasRatings) {
-      const ratingMap = new Map();
-      for (let r = 1; r <= 10; r++) ratingMap.set(r, 0);
-      data.rating_distribution.forEach(d => ratingMap.set(d.rating, d.count));
-      const fullDist = Array.from(ratingMap, ([rating, count]) => ({ rating, count }));
+      const fullDist = ratingBars(data.rating_distribution);
       const maxCount = Math.max(...fullDist.map(d => d.count), 1);
       ratingChart.classList.remove('animate-pulse', 'bg-zinc-800/50', 'rounded-xl');
       ratingChart.style.display = 'flex';
