@@ -2447,5 +2447,51 @@
   "list_auto_remove_restore": "Wiederherstellen",
   "list_auto_remove_restore_last_run": "Alle aus dem letzten Durchlauf wiederherstellen",
   "list_auto_remove_restore_error": "Wiederherstellen fehlgeschlagen.",
-  "list_auto_remove_restore_skipped": "Einige Einträge waren bereits in ihrer Liste oder die Liste existiert nicht mehr."
+  "list_auto_remove_restore_skipped": "Einige Einträge waren bereits in ihrer Liste oder die Liste existiert nicht mehr.",
+  "list_select": "Auswählen",
+  "list_select_done": "Fertig",
+  "list_selected_count": [
+    {
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
+      "match": {
+        "countPlural=one": "{count} ausgewählt",
+        "countPlural=other": "{count} ausgewählt",
+        "countPlural=*": "{count} ausgewählt"
+      }
+    }
+  ],
+  "list_select_all": "Alle auswählen",
+  "list_copy_to": "Kopieren nach…",
+  "list_move_to": "Verschieben nach…",
+  "list_bulk_remove_confirm_title": [
+    {
+      "declarations": [
+        "input count",
+        "local countPlural = count: plural"
+      ],
+      "selectors": [
+        "countPlural"
+      ],
+      "match": {
+        "countPlural=one": "{count} Eintrag aus dieser Liste entfernen?",
+        "countPlural=other": "{count} Einträge aus dieser Liste entfernen?",
+        "countPlural=*": "{count} Einträge aus dieser Liste entfernen?"
+      }
+    }
+  ],
+  "list_bulk_remove_confirm_body": "Sie werden nur aus dieser Liste entfernt.",
+  "list_no_other_lists": "Du hast noch keine anderen Listen.",
+  "list_bulk_removed": "Entfernt: {count}",
+  "list_bulk_copied": "Kopiert: {count}",
+  "list_bulk_moved": "Verschoben: {count}",
+  "list_bulk_already": "Bereits in der Zielliste: {count}",
+  "list_bulk_skipped": "Nicht mehr in dieser Liste: {count}",
+  "list_bulk_nothing": "Nichts geändert",
+  "list_bulk_failed_after": "{done}; danach fehlgeschlagen: {error}"
 }
