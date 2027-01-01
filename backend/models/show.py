@@ -3,7 +3,9 @@ from typing import Optional
 
 from sqlalchemy import DateTime, Float, Integer, String, Text, func
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
+
+from core.sort_title import sort_title as make_sort_title
 
 from .base import Base
 
@@ -21,6 +23,8 @@ class Show(Base):
     # hangs off the existing positions.
     canonical_source : Mapped[str]           = mapped_column(String(10), nullable=False, default="tmdb", server_default="tmdb")
     title          : Mapped[str]             = mapped_column(String(500), nullable=False)
+    # A-Z key of title, kept in sync by the validator below (core/sort_title.py).
+    sort_title     : Mapped[Optional[str]]   = mapped_column(String(500), nullable=True)
     original_title : Mapped[Optional[str]]   = mapped_column(String(500))
     overview       : Mapped[Optional[str]]   = mapped_column(Text)
     poster_path    : Mapped[Optional[str]]   = mapped_column(String(500))
@@ -35,3 +39,8 @@ class Show(Base):
     updated_at     : Mapped[datetime]        = mapped_column(DateTime, server_default=func.now(), onupdate=func.now(), nullable=False)
 
     episodes : Mapped[list["Media"]] = relationship(back_populates="show")
+
+    @validates("title")
+    def _set_sort_title(self, _key, value):
+        self.sort_title = make_sort_title(value)
+        return value

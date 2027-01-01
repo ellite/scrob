@@ -3,7 +3,9 @@ from typing import Optional
 
 from sqlalchemy import Boolean, DateTime, Enum, Float, ForeignKey, Integer, String, Text, func, Index
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
+
+from core.sort_title import sort_title as make_sort_title
 
 from .base import Base, MediaType
 
@@ -29,6 +31,9 @@ class Media(Base):
     imdb_id        : Mapped[Optional[str]]   = mapped_column(String(20))
     media_type     : Mapped[MediaType]       = mapped_column(Enum(MediaType), nullable=False)
     title          : Mapped[str]             = mapped_column(String(500), nullable=False)
+    # A-Z key of title (no leading article, accents or punctuation), kept in
+    # sync by the validator below; see core/sort_title.py.
+    sort_title     : Mapped[Optional[str]]   = mapped_column(String(500), nullable=True)
     original_title : Mapped[Optional[str]]   = mapped_column(String(500))
     overview       : Mapped[Optional[str]]   = mapped_column(Text)
     poster_path    : Mapped[Optional[str]]   = mapped_column(String(500))
@@ -52,3 +57,8 @@ class Media(Base):
     watch_events : Mapped[list["WatchEvent"]] = relationship(back_populates="media")
     ratings      : Mapped[list["Rating"]]     = relationship(back_populates="media")
     list_items   : Mapped[list["ListItem"]]   = relationship(back_populates="media")
+
+    @validates("title")
+    def _set_sort_title(self, _key, value):
+        self.sort_title = make_sort_title(value)
+        return value

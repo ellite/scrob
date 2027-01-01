@@ -12,6 +12,8 @@ class ShowTranslation(Base):
     show_id     : Mapped[int]           = mapped_column(Integer, ForeignKey("shows.id", ondelete="CASCADE"), nullable=False, index=True)
     language    : Mapped[str]           = mapped_column(String(10), nullable=False)
     title       : Mapped[str | None]    = mapped_column(String(500))
+    # A-Z key of the translated title; set by the upsert (it needs the language).
+    sort_title  : Mapped[str | None]    = mapped_column(String(500))
     overview    : Mapped[str | None]    = mapped_column(Text)
     tagline     : Mapped[str | None]    = mapped_column(Text)
     poster_path : Mapped[str | None]    = mapped_column(String(500))

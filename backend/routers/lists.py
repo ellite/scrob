@@ -28,6 +28,7 @@ from routers.media import enrich_with_state, require_anon_nav_allowed
 from core.enrichment import is_unmapped_tvdb_episode, create_media_safely, get_or_create_tvdb_series_media
 from core.identity import find_media, find_show
 from core.native_watchlist import get_or_create_watchlist, reset_watchlist_baselines
+from core.sort_title import sort_title
 from core.timeutil import utcnow
 from core.translations import (
     apply_media_translations,
@@ -1076,6 +1077,9 @@ async def get_list(
     # Movies/episodes translate via MediaTranslation on their own media id;
     # series (and season) items translate via ShowTranslation on the Show row.
     lang = await get_user_metadata_language(db, current_user.id) if current_user else None
+    # Translations overwrite "title"; keep the English one so the sort key can
+    # tell a real translation from one that repeats the English title.
+    english_titles = [m.get("title") for m in media_dicts]
     if lang:
         translations = await get_media_translations(
             db, [m["id"] for m in media_dicts if m.get("id")], lang
@@ -1098,6 +1102,10 @@ async def get_list(
                     t = show_translations.get(li.media.show_id)
                 if t and t.get("title") and m.get("show_title"):
                     m["show_title"] = t["title"]
+
+    # The list page sorts A-Z in the browser; give it the key of the shown title.
+    for m, english in zip(media_dicts, english_titles):
+        m["sort_title"] = sort_title(m.get("title"), lang, english)
 
     return {
         **_format_list(lst),
