@@ -9,6 +9,7 @@ import TrailerButton from "../../../components/TrailerButton.astro";
 import CommentsSection from "../../../components/CommentsSection.astro";
 import TraktCommentsSection from "../../../components/TraktCommentsSection.astro";
 import CastCrewSection from "../../../components/CastCrewSection.astro";
+import CompanyLinks from "../../../components/CompanyLinks.astro";
 import EpisodeOrderSelector from "../../../components/EpisodeOrderSelector.astro";
 import TvdbAttribution from "../../../components/TvdbAttribution.astro";
 import ExternalRating from "../../../components/ExternalRating.astro";
@@ -164,27 +165,7 @@ const posterPath = show
                   </span>
                 )}
               </div>
-              {(() => {
-                const withLogo = (show.networks ?? []).filter(n => n.logo_path).slice(0, 3);
-                if (withLogo.length) {
-                  return (
-                    <div class="flex flex-wrap items-center gap-2">
-                      {withLogo.map(n => {
-                        const inner = <div class="logo-swatch backdrop-blur-sm p-3 rounded-xl border border-gray-200/60 flex items-center"><img src={n.logo_path!} alt={n.name} title={n.name} class="h-5 max-w-[80px] object-contain" loading="lazy" /></div>;
-                        return n.id != null
-                          ? <a href={`/network/${n.id}`} title={m.media_more_from_studio({ name: n.name })} class="transition hover:brightness-110">{inner}</a>
-                          : inner;
-                      })}
-                    </div>
-                  );
-                }
-                const name = show.networks?.[0]?.name || show.network;
-                return name ? (
-                  <div class="bg-zinc-900/40 p-3 rounded-xl border border-zinc-800/50 backdrop-blur-sm flex items-center">
-                    <span class="text-zinc-400 text-xs font-semibold">{name}</span>
-                  </div>
-                ) : null;
-              })()}
+              <CompanyLinks entries={show.networks?.length ? show.networks : [{ name: show.network }]} kind="network" />
             </div>
 
             {user && (

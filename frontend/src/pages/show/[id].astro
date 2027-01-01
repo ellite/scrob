@@ -5,6 +5,7 @@ import ExternalRating from "../../components/ExternalRating.astro";
 import { languageName, showStatusLabel } from "../../lib/labels";
 import { m } from "../../paraglide/messages.js";
 import MediaRow from "../../components/MediaRow.astro";
+import CompanyLinks from "../../components/CompanyLinks.astro";
 import ActionBar from "../../components/ActionBar.astro";
 import WatchStats from "../../components/WatchStats.astro";
 import TrailerButton from "../../components/TrailerButton.astro";
@@ -196,19 +197,7 @@ const posterPath = show
                   </span>
                 )}
               </div>
-              {(() => {
-                const nets = (show.networks ?? []).filter(n => n.logo_path).slice(0, 3);
-                return nets.length ? (
-                  <div class="flex flex-wrap items-center gap-2">
-                    {nets.map(n => {
-                      const inner = <div class="logo-swatch backdrop-blur-sm p-3 rounded-xl border border-gray-200/60 flex items-center"><img src={n.logo_path!} alt={n.name} title={n.name} class="h-5 max-w-[80px] object-contain" loading="lazy" /></div>;
-                      return n.id != null
-                        ? <a href={`/network/${n.id}`} title={m.media_more_from_studio({ name: n.name })} class="transition hover:brightness-110">{inner}</a>
-                        : inner;
-                    })}
-                  </div>
-                ) : null;
-              })()}
+              <CompanyLinks entries={show.networks} kind="network" />
             </div>
 
             {user && (
